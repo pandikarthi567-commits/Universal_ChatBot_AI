@@ -1,0 +1,8 @@
+# Google sign-in and email OTP
+
+- Existing login/signup animation assets and palette unchanged.
+- Login inputs start empty. Read-only until focus plus autocomplete hints discourage browser autofill; browser/password manager settings ultimately control autofill.
+- Email OTP uses a branded multipart HTML/plain-text message. Super Admin remains password-only. OTP is for existing active non-super-admin accounts. Request acknowledgement is deliberately generic to prevent account enumeration. SMTP errors log only exception class names. Set SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USER and SMTP_FROM to the sender Gmail address, SMTP_PASSWORD to a newly generated app password, SMTP_PYTHON optionally to Python executable. Never commit secrets.
+- Google Identity Services uses the official rendered button and account chooser. Create a Web application OAuth client in Google Cloud, add authorized JavaScript origins http://localhost:5173 and http://localhost:5174 (and your actual deployment origin), copy public client ID into backend/.env as GOOGLE_CLIENT_ID. No client secret or custom OAuth page needed for this ID-token flow. Restart backend. Internet access is needed for Google authentication, not local model inference.
+- Backend verifies Google RSA signature, issuer, audience, expiry and verified email. Only new client accounts (Gmail/Workspace) or existing accounts already linked to the same Google subject may sign in via Google. Existing password accounts are not automatically linked; password or OTP remains available. No privileged Google login. Google-created accounts use a random inaccessible password hash.
+- No live SMTP or Google account tests were performed. Existing local AI only setup remains unchanged.

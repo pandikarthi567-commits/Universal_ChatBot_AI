@@ -1,0 +1,14 @@
+# Local AI and email sign-in update
+
+- Based on Local AI Only archive. External AI key variables and provider endpoint strings absent in source scan. No external AI inference keys required.
+- Login and registration now have the existing light blue, lavender, peach and navy styling, existing automatic phone-first animation and empty controlled fields. Browser password managers may still autofill. Signup retains username, email, password, confirmation. Email OTP option is for existing active non-super-admin accounts; no Google OAuth implemented. Super Admin uses password only. Medical Shop repository returned HTTP 404 through GitHub, so implementation is independent.
+- SMTP sends six-digit codes using Python standard library with TLS certificate validation; no additional npm package. Code expires after five minutes, five attempts per challenge, one-minute resend cooldown while pending, single-use atomic consumption; in-process IP rate limits (use shared rate limiter for multi-instance production). SMTP and MongoDB required. Registration email verification is not part of this change.
+
+## Setup (Windows PowerShell)
+Copy your original private backend/.env into the extracted backend folder. Do not replace existing JWT or encryption secrets. Remove obsolete external AI provider variables. Set DEFAULT_ADMIN_EMAIL to the intended administrator email (already in example). Set DEFAULT_ADMIN_PASSWORD privately to a new strong password of at least 12 characters; the password shared in chat is not embedded in this ZIP. Existing admin is promoted only if active and the configured password matches its saved hash. A new account is seeded when no matching email exists. Existing ordinary accounts are never silently promoted or overwritten. No live database changes were performed here. Change any password shared in chat before production use.
+
+Set SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USER=your sender account, SMTP_FROM=your sender address, SMTP_PASSWORD=your sender app password. Optional SMTP_PYTHON is the Python executable path. A Gmail account needs compatible app-password configuration (two-step verification and account eligibility). Do not use regular Gmail password. SMTP credentials are distinct from AI credentials. Never commit .env.
+
+Separate terminals: `cd backend; npm ci; npm start`, `cd frontend; npm ci; npm run dev`, `cd python; pip install -r requirements.txt; python -m uvicorn main:app --host 127.0.0.1 --port 8001`. For local LLM follow LOCAL_AI_ONLY.md. Open localhost:5173.
+
+Check password sign-in, registration, email OTP request/verification, invalid/expired/reused codes, and role isolation in your configured environment. Browser rendering, actual mail delivery, DB bootstrap and production build were not verified here. Existing project integration security limitations remain; use trusted users and isolated development environment until audited.
