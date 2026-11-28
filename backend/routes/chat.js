@@ -30,7 +30,7 @@ router.post("/analyze", requireWorkspace, async (req, res) => {
       return res.status(400).json({ detail: "question is required" });
     }
 
-    const selected = await Project.findOne({...ownerFilter(req.user), ...(project_id || req.query.project_id ? {id:Number(project_id || req.query.project_id)} : {project_code:String(project_code||'').toUpperCase()})});
+    const selected = await Project.findOne({...ownerFilter(req.user),is_active:true,approval_status:{$ne:"pending"}, ...(project_id || req.query.project_id ? {id:Number(project_id || req.query.project_id)} : {project_code:String(project_code||'').toUpperCase()})});
     if(!selected || (project_code && selected.project_code!==String(project_code).toUpperCase())) return res.status(403).json({detail:'Project ownership required'});
     const resolvedCode=selected.project_code, resolvedProjectId=selected.id;
 

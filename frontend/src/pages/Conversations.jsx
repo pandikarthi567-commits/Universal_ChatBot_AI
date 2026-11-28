@@ -5,7 +5,8 @@ import { apiRequest } from "../api/httpClient";
 const selectStyle = "min-h-11 w-full rounded-full border border-indigo-300/40 bg-charcoal-900 py-2 pl-9 pr-4 text-sm font-semibold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 sm:w-auto";
 const iconTones = ["bg-violet-200 text-violet-800", "bg-teal-100 text-teal-800", "bg-sky-200 text-sky-800", "bg-orange-100 text-orange-800"];
 
-export default function Conversations({ query }) {
+export default function Conversations({ query, personal = false }) {
+  const historyPath=personal?"/api/auth/my-chat-history":"/api/auth/global-chat-history";
   const [projects, setProjects] = useState(null);
   const [project, setProject] = useState("");
   const [days, setDays] = useState("");
@@ -19,11 +20,11 @@ export default function Conversations({ query }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest("/api/auth/global-chat-history/projects", { signal: controller.signal, silent: true })
+    apiRequest(`${historyPath}/projects`, { signal: controller.signal, silent: true })
       .then(({ data }) => { if (!controller.signal.aborted) setProjects(data); })
       .catch(() => { if (!controller.signal.aborted) setProjects(false); });
     return () => controller.abort();
-  }, [revision]);
+  }, [revision,historyPath]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -32,7 +33,7 @@ export default function Conversations({ query }) {
     if (days) params.set("days", days);
     if (query) params.set("q", query);
     const timer = window.setTimeout(() => {
-      apiRequest(`/api/auth/global-chat-history?${params}`, { signal: controller.signal, silent: true })
+      apiRequest(`${historyPath}?${params}`, { signal: controller.signal, silent: true })
         .then(({ data }) => { if (!controller.signal.aborted) setResult({ key: requestKey, data }); })
         .catch(error => { if (!controller.signal.aborted) setResult({ key: requestKey, error: error.message }); });
     }, query ? 220 : 0);
@@ -40,7 +41,7 @@ export default function Conversations({ query }) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [days, page, project, query, requestKey]);
+  }, [days, page, project, query, requestKey, historyPath]);
 
   const history = current?.data;
   const pageCount = Math.min(10000, Math.max(1, Math.ceil((history?.total ?? 0) / 50)));
@@ -61,14 +62,14 @@ export default function Conversations({ query }) {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-indigo-300/30 bg-indigo-400/10 p-4 sm:p-5">
         <div className="flex items-center gap-3">
           <Clock3 className="size-8 shrink-0 text-violet-600" aria-hidden="true"/>
-          <div><h2 id="conversation-history-title" className="text-xl font-extrabold tracking-tight sm:text-2xl">Global Chat History</h2><p className="text-sm text-steel-400">All conversations across your projects and users.</p></div>
+          <div><h2 id="conversation-history-title" className="text-xl font-extrabold tracking-tight sm:text-2xl">{personal?"My Chat History":"Global Chat History"}</h2><p className="text-sm text-steel-400">{personal?"Your saved conversations across applications.":"All conversations across your projects and users."}</p></div>
         </div>
         <div className="grid w-full grid-cols-1 gap-2 min-[440px]:grid-cols-2 sm:flex sm:w-auto sm:flex-wrap">
           <label className="relative min-w-0">
             <Layers size={17} className="pointer-events-none absolute left-3 top-3.5" aria-hidden="true"/>
             <select aria-label="Filter by project" className={`${selectStyle} max-w-full sm:max-w-56`} value={project} onChange={event=>{setProject(event.target.value);setPagination({key:"",page:1});}}>
               <option value="">All Projects</option>
-              {Array.isArray(projects) && projects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+              {Array.isArray(projects) && projects.map(item=><option key={item.id} value={item.id}>{item.name || `Project ${item.id}`}</option>)}
               {project && (!Array.isArray(projects) || !projects.some(item=>String(item.id)===project)) && <option value={project}>Project {project}</option>}
             </select>
           </label>

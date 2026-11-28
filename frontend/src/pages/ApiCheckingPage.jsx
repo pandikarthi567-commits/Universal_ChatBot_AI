@@ -32,7 +32,7 @@ function newSessionId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export default function ApiCheckingPage({ initialProjectId }) {
+export default function ApiCheckingPage({ initialProjectId, onOpenHistory }) {
   const [projectId, setProjectId] = useState(initialProjectId ? String(initialProjectId) : "");
   const [projects, setProjects] = useState([]);
   const [question, setQuestion] = useState("");
@@ -171,6 +171,7 @@ export default function ApiCheckingPage({ initialProjectId }) {
               </button>)}
             </div>
             {quickPanel==="history" && <div className="mt-3 rounded-xl border border-indigo-300/30 p-3 text-sm">
+              <button type="button" disabled={pending} className="studio-secondary mb-3" onClick={onOpenHistory}>Open saved conversations</button>
               <h3 className="mb-1 font-bold">Current conversation</h3>
               {messages.length ? <ol className="grid max-h-48 gap-2 overflow-auto">{messages.map(({id,text})=><li key={id}><button type="button" className="line-clamp-2 text-left underline decoration-indigo-300 underline-offset-2" onClick={()=>document.getElementById(`chat-message-${id}`)?.scrollIntoView({block:"nearest"})}>{text}</button></li>)}</ol> : <p className="text-steel-400">No messages in this conversation yet.</p>}
             </div>}

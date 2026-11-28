@@ -1,3 +1,5 @@
+import { listProjects } from "./api/projectsApi";
+import DatabaseDetails from "./pages/DatabaseDetails";
 import WorkspaceShell from "./components/SuperAdminShell";
 import Conversations from "./pages/Conversations";
 import SystemIntelligence from "./pages/SystemIntelligence";
@@ -25,12 +27,23 @@ function StudioShell() {
   }, [reduced]);
   const [activeView, setActiveView] = useState(auth?.role === "super_admin" ? "users" : "projects");
   const [sectionSearch, setSectionSearch] = useState("");
+  const [hasDatabaseProjects, setHasDatabaseProjects] = useState(false);
   const [checkerProjectId, setCheckerProjectId] = useState(null);
 
   useEffect(() => {
     if (!isAuthenticated) return;
     setActiveView(auth?.role === "super_admin" ? "users" : "projects");
   }, [isAuthenticated, auth?.role]);
+
+  useEffect(() => {
+    setHasDatabaseProjects(false);
+    if (!isAuthenticated || auth?.role === "super_admin") return;
+    let active = true;
+    listProjects().then(({ data }) => {
+      if (active) setHasDatabaseProjects(data.some(project => project.db_access_enabled));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [isAuthenticated, auth?.role, auth?.username]);
 
   function navigate(view) {
     setActiveView(view);
@@ -56,7 +69,7 @@ function StudioShell() {
         ) :
           <LandingPage onSignIn={() => {setInitialRegister(false);setShowSignIn(true);}} />
       ) : (
-        <WorkspaceShell activeView={activeView} onChangeView={navigate} onSectionSearch={setSectionSearch}>
+        <WorkspaceShell activeView={activeView} onChangeView={navigate} onSectionSearch={setSectionSearch} hasDatabaseProjects={hasDatabaseProjects}>
           <div key={activeView} className={auth?.role === "super_admin" && activeView === "users" ? "control-view control-view-dashboard" : "control-view"}>
               {auth?.role === "super_admin" ? (
                 activeView === "intelligence"
@@ -64,13 +77,17 @@ function StudioShell() {
                   : activeView === "models" ? <SystemIntelligence query={sectionSearch} />
                   : <AccountWorkspace view={activeView} onNavigate={navigate} />
               ) : activeView === "projects" ? (
-                <AdminDashboardPage onOpenChecker={projectId => {
+                <AdminDashboardPage onDatabaseAvailabilityChange={setHasDatabaseProjects} onOpenChecker={projectId => {
                   setCheckerProjectId(projectId);
                   navigate("checker");
                 }} />
+              ) : activeView === "intelligence" ? (
+                <Conversations query={sectionSearch} personal />
+              ) : activeView === "database" ? (
+                <DatabaseDetails onOpenApplications={()=>navigate("projects")} />
               ) : activeView === "profile" ? (
                 <AccountWorkspace view="profile" />
-              ) : <ApiCheckingPage initialProjectId={checkerProjectId} />}
+              ) : <ApiCheckingPage initialProjectId={checkerProjectId} onOpenHistory={()=>navigate("intelligence")} />}
           </div>
         </WorkspaceShell>
       )}

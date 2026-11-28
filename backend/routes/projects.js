@@ -20,15 +20,16 @@ const {
 } = require("../services/knowledgeService");
 
 const { validateResources } = require("../universal/planner");
-const { runDatabase } = require("../universal/database");
+const { discoverSchema, runDatabase } = require("../universal/database");
 
 const router = express.Router();
 
 function sanitizeProject(projectDoc) {
   if (!projectDoc) return null;
   const obj = projectDoc.toObject ? projectDoc.toObject() : { ...projectDoc };
-  if (obj.db_config && obj.db_config.encrypted_uri) {
-    delete obj.db_config.encrypted_uri;
+  if (obj.db_config) {
+    const { db_type, db_name, masked_uri, db_uri, uri, encrypted_uri } = obj.db_config;
+    obj.db_config = {db_type,db_name,masked_uri:maskDatabaseUri(db_uri||uri||masked_uri) || (encrypted_uri?"•••••• (connection configured)":null)};
   }
   return obj;
 }
@@ -45,7 +46,7 @@ router.get("/", requireWorkspace, async (req, res) => {
 
 // Minimal project catalog for the signed-in chat workspace.
 router.get("/chat-options", authenticateToken, async (req, res) => {
-  const filter = { is_active: true };
+  const filter = { is_active: true, approval_status:{$ne:"pending"} };
   if (req.user.role !== "super_admin") {
     filter.$or = [{id:Number(req.user.project_id)||-1}, ...(Number(req.user.user_id)>0?[ownerFilter(req.user)]:[])];
   }
@@ -167,7 +168,8 @@ router.post("/register", requireWorkspace, async (req, res) => {
       company_name: "Universal Platform",
       owner_user_id: Number(req.user.user_id),
       created_by: req.user?.username || "admin",
-      is_active: true,
+      approval_status: "pending",
+      is_active: false,
     });
     await project.save();
 
@@ -304,7 +306,7 @@ router.post("/analyze", requireWorkspace, async (req, res) => {
       name,
       project_code,
       base_url,
-      source_type, // "zip_upload" | "openapi_spec" | "docs_import" | "base_url_probe"
+      source_type = "openapi_spec", // "zip_upload" | "openapi_spec" | "docs_import" | "base_url_probe"
       zip_base64,
       spec_content,
       spec_format = "json",
@@ -314,13 +316,26 @@ router.post("/analyze", requireWorkspace, async (req, res) => {
       integration_mode,
     } = req.body;
 
+    const sources={zip_upload:zip_base64,openapi_spec:spec_content,docs_import:docs_text,base_url_probe:base_url};
+    if (!Object.hasOwn(sources,source_type) || typeof sources[source_type]!=="string" || !sources[source_type].trim()) {
+      return res.status(400).json({detail:"Provide a valid analysis source."});
+    }
+    if (base_url) {
+      try {
+        const url=new URL(base_url);
+        if (!["http:","https:"].includes(url.protocol) || url.username || url.password) throw new Error();
+      } catch {
+        return res.status(400).json({detail:"Enter a valid HTTP or HTTPS base URL without credentials."});
+      }
+    }
+
     let targetProject = null;
 
     if (project_id) {
       targetProject = await Project.findOne({ id: Number(project_id), ...ownerFilter(req.user) });
       if (!targetProject) return res.status(404).json({ detail: "Project not found" });
     } else {
-      if (!name || !project_code) {
+      if (typeof name!=="string" || !name.trim() || typeof project_code!=="string") {
         return res.status(400).json({ detail: "name and project_code are required when registering a new project." });
       }
 
@@ -329,6 +344,7 @@ router.post("/analyze", requireWorkspace, async (req, res) => {
       const existing = await Project.findOne({ project_code: cleanCode });
       if (existing) {
         if(Number(existing.owner_user_id)!==Number(req.user.user_id)) return res.status(409).json({detail:"Project code unavailable"});
+        if (existing.analysis_status !== "failed") return res.status(409).json({detail:"This project code is already registered. Open the existing application to reanalyze it."});
         targetProject = existing;
       } else {
         const cleanSlug = cleanCode.toLowerCase();
@@ -349,7 +365,8 @@ router.post("/analyze", requireWorkspace, async (req, res) => {
           integration_mode: integration_mode || "MODE_B_DIRECT_API",
           owner_user_id: Number(req.user.user_id),
       created_by: req.user?.username || "admin",
-          is_active: true,
+          approval_status: "pending",
+          is_active: false,
         });
         await targetProject.save();
       }
@@ -367,9 +384,10 @@ router.post("/analyze", requireWorkspace, async (req, res) => {
       healthPath: health_path || targetProject.health_path,
     });
 
+    const analyzedProject=await Project.findOne({id:targetProject.id,...ownerFilter(req.user)});
     res.json({
       success: true,
-      project: sanitizeProject(targetProject),
+      project: sanitizeProject(analyzedProject),
       ...analysisResult,
     });
   } catch (err) {
@@ -497,6 +515,40 @@ router.post("/:id/endpoints/:endpointId/approve", requireProjectOwner, async (re
 });
 
 // GET /api/projects/:id - Project detail
+router.get("/:id/database-schema", requireProjectOwner, async (req,res)=>{
+  try {
+    if (!await Project.exists({id:Number(req.params.id),approval_status:{$ne:"pending"}})) {
+      return res.status(403).json({detail:"Super Admin approval required."});
+    }
+    const project=await Project.findOne({id:Number(req.params.id),...ownerFilter(req.user)}).lean();
+    if (!project?.db_access_enabled) return res.status(404).json({detail:"Database access is not enabled."});
+    if (project.db_config?.db_type === "mssql") {
+      return res.status(501).json({detail:"Automatic SQL Server discovery is unavailable. Approved resources are listed below."});
+    }
+    const resources=await discoverSchema(project,{strict:true});
+    res.set("Cache-Control","no-store").json(resources.filter(item=>!item.is_sensitive).map(({table,schema,fields,field_types})=>({table,schema,fields,field_types})));
+  } catch {
+    res.status(502).json({detail:"Could not discover schema. Check the database name, connection, and read permissions."});
+  }
+});
+
+router.get("/:id/database-preview/:resource", requireProjectOwner, async (req,res)=>{
+  try {
+    if (!await Project.exists({id:Number(req.params.id),approval_status:{$ne:"pending"}})) {
+      return res.status(403).json({detail:"Super Admin approval required."});
+    }
+    const project=await Project.findOne({id:Number(req.params.id),...ownerFilter(req.user)}).lean();
+    if(!project?.db_access_enabled) return res.status(404).json({detail:"Database access is not enabled for this application."});
+    const definition=project.metadata?.universal?.resources?.find(item=>item?.source==="database" && item.name===req.params.resource);
+    if(!definition) return res.status(404).json({detail:"Approved database resource not found."});
+    const [resource]=validateResources([definition]);
+    const {rows,limit}=await runDatabase(project,{resource,operation:"list"});
+    res.set("Cache-Control","no-store").json({fields:resource.fields,rows,limit});
+  } catch {
+    res.status(502).json({detail:"Could not read this database resource. Check the connection and approved schema in Data Sources."});
+  }
+});
+
 router.get("/:id", requireProjectOwner, async (req, res) => {
   try {
     const projId = Number(req.params.id);
@@ -601,13 +653,13 @@ router.patch("/:id/status", requireProjectOwner, async (req, res) => {
   try {
     const { is_active } = req.body;
     const project = await Project.findOneAndUpdate(
-      { id: Number(req.params.id) },
+      { id: Number(req.params.id), ...ownerFilter(req.user), approval_status: {$ne:"pending"} },
       { $set: { is_active: !!is_active, updated_at: new Date() } },
       { new: true }
     );
 
     if (!project) {
-      return res.status(404).json({ detail: "Project not found" });
+      return res.status(409).json({ detail: "Project approval is required before changing its status." });
     }
 
     res.json(project);
@@ -623,7 +675,7 @@ router.post("/:id/assign-user", requireAdmin, async (req,res) => {
     const email = req.body?.email;
     if (!Number.isSafeInteger(id) || id < 1 || typeof email !== "string" || !email.trim()) return res.status(400).json({detail:"Project ID and user email required"});
     if (!await Project.exists({id,is_active:true})) return res.status(404).json({detail:"Active project not found"});
-    const user = await User.findOneAndUpdate({email:email.trim().toLowerCase(),role:"client",is_active:true},{$set:{project_id:id}},{new:true}).select("id username email project_id -_id");
+    const user = await User.findOneAndUpdate({email:email.trim().toLowerCase(),role:{$in:["admin","client","user"]},is_active:true},{$set:{project_id:id}},{new:true}).select("id username email project_id -_id");
     if (!user) return res.status(404).json({detail:"Active client account not found"});
     return res.json(user);
   } catch (err) { return res.status(500).json({detail:"Could not assign user"}); }
@@ -665,6 +717,9 @@ router.delete("/:id", authenticateToken, async (req, res) => {
 // POST /api/projects/:id/test-connection
 router.post("/:id/test-connection", requireProjectOwner, async (req, res) => {
   try {
+    if (!await Project.exists({id:Number(req.params.id),approval_status:{$ne:"pending"}})) {
+      return res.status(403).json({detail:"Super Admin approval required."});
+    }
     const project = await Project.findOne({ id: Number(req.params.id) });
     if (!project) {
       return res.status(404).json({ detail: "Project not found" });
@@ -736,7 +791,7 @@ router.post("/:id/credentials", requireProjectOwner, async (req, res) => {
       username: username.trim(),
       email: `${username.trim()}@client.project`,
       password_hash: await require("bcryptjs").hash(password, 10),
-      role: "client",
+      role: "user",
       project_id: projectId,
       is_active: true,
     });

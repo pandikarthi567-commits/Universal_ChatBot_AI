@@ -12,7 +12,7 @@ const cors = require("cors");
 const jwt = require("jsonwebtoken");
 const connectDB = require("./config/db");
 const mongoose = require("mongoose");
-const { swaggerUi, swaggerDocument, swaggerOptions, getDynamicSwaggerSpec } = require("./config/swagger");
+const { swaggerUi, swaggerOptions, getDynamicSwaggerSpec, projectSwaggerSpec } = require("./config/swagger");
 const { router: authRouter, ensureSuperAdmin } = require("./routes/auth");
 const { JWT_SECRET } = require("./middleware/auth");
 const projectsRouter = require("./routes/projects");
@@ -109,7 +109,7 @@ app.get("/swagger.json", async (req, res) => {
     const spec = await getDynamicSwaggerSpec();
     res.json(spec);
   } catch (err) {
-    res.json(swaggerDocument);
+    res.json(projectSwaggerSpec());
   }
 });
 
@@ -119,36 +119,16 @@ app.get("/swagger/project/:code.json", async (req, res) => {
     const spec = await getDynamicSwaggerSpec(req.params.code);
     res.json(spec);
   } catch (err) {
-    res.json(swaggerDocument);
+    res.json(projectSwaggerSpec());
   }
 });
 
 // Serve Swagger UI with "Select a definition" dropdown matching OAS 3.0 specification
 app.use("/docs", swaggerUi.serve);
-app.get("/docs", async (req, res, next) => {
-  try {
-    const projects = await Project.find({ is_active: true });
-    const urls = [
-      { url: "/swagger.json", name: "Platform API v2 (All Endpoints)" },
-      ...projects.map((p) => ({
-        url: `/swagger/project/${p.project_code.toLowerCase()}.json`,
-        name: `${p.name} v1`,
-      })),
-    ];
-
-    const dynamicSwaggerUiOptions = {
-      ...swaggerOptions,
-      swaggerOptions: {
-        urls,
-        persistAuthorization: true,
-      },
-    };
-
-    return swaggerUi.setup(null, dynamicSwaggerUiOptions)(req, res, next);
-  } catch {
-    return swaggerUi.setup(swaggerDocument, swaggerOptions)(req, res, next);
-  }
-});
+app.get("/docs", swaggerUi.setup(null, {
+  ...swaggerOptions,
+  swaggerOptions:{url:"/swagger.json",docExpansion:"list",defaultModelsExpandDepth:-1},
+}));
 app.use("/swagger", (req, res) => res.redirect("/docs"));
 
 // Routes

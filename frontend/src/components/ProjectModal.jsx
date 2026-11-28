@@ -15,6 +15,21 @@ import {
   X,
 } from "lucide-react";
 
+const sqlEngines = [
+  ["postgresql","PostgreSQL"],["mysql","MySQL"],["mssql","Microsoft SQL Server"],
+  ["sqlite","SQLite (server file)"],["supabase","Supabase (PostgreSQL)"]
+];
+const connectionField = "mt-1 w-full rounded-xl border border-cyan-500/30 bg-charcoal-900 px-3 py-2 text-xs text-ink focus-visible:outline focus-visible:outline-cyan-600";
+
+function buildConnectionUri(engine, host, port, user, password, database) {
+  if (!/^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])$/i.test(host)) throw new Error("Enter a host name or IP address without a protocol.");
+  if (port && (!/^\d+$/.test(port) || Number(port)<1 || Number(port)>65535)) throw new Error("Enter a valid database port.");
+  if (password && !user.trim()) throw new Error("Enter the database username for this password.");
+  const protocol=engine==="supabase"?"postgresql":engine;
+  const credentials=user.trim()?`${encodeURIComponent(user.trim())}:${encodeURIComponent(password)}@`:"";
+  return `${protocol}://${credentials}${host}${port?":"+port:""}/${encodeURIComponent(database)}`;
+}
+
 export default function ProjectModal({ open, initialProject, onClose, onSubmit }) {
   const isEdit = Boolean(initialProject);
   const [name, setName] = useState("");
@@ -33,6 +48,9 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
   const [dbType, setDbType] = useState("mongodb");
   const [dbUri, setDbUri] = useState("");
   const [dbName, setDbName] = useState("");
+  const [connectionMode,setConnectionMode] = useState("uri");
+  const [connection,setConnection] = useState({host:"",port:"",user:"",password:""});
+  const canBuildUri = !["sqlite","mssql"].includes(dbType);
   const [answerText, setAnswerText] = useState("");
   const [databaseResources, setDatabaseResources] = useState("[]");
   const [isActive, setIsActive] = useState(true);
@@ -48,6 +66,8 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
     if (!open) return;
     setError("");
     setDatabaseResources("[]");
+    setConnectionMode("uri");
+    setConnection({host:"",port:"",user:"",password:""});
     setAnswerText("");
     if (initialProject) {
       setName(initialProject.name || "");
@@ -156,10 +176,22 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
         };
       }
 
-      const dbConfigPayload = enableDb && dbUri.trim() ? {
+      const database = dbName.trim();
+      const useDetails = enableDb && canBuildUri && connectionMode==="details";
+      if (enableDb && dbType!=="sqlite" && !database && (!isEdit || dbUri.trim() || useDetails)) {
+        throw new Error("Enter the database name.");
+      }
+      const uri = useDetails
+        ? buildConnectionUri(dbType,connection.host.trim(),connection.port.trim(),connection.user,connection.password,database)
+        : dbUri.trim();
+      if (enableDb && !uri && (!initialProject?.db_access_enabled || dbType!==initialProject.db_config?.db_type ||
+          database!==(initialProject.db_config?.db_name || ""))) {
+        throw new Error("Enter a connection string to enable or change the database connection.");
+      }
+      const dbConfigPayload = enableDb && uri ? {
         db_type: dbType,
-        db_uri: dbUri.trim(),
-        db_name: dbName.trim() || undefined,
+        db_uri: uri,
+        db_name: dbType==="sqlite" ? undefined : database || undefined,
       } : null;
 
       const payload = isEdit
@@ -523,22 +555,6 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
                 </label>
               )}
 
-              {enableDb && !isEdit && (
-                <label className="block text-sm text-steel-300">
-                  Approved database resources (JSON)
-                  <textarea
-                    className="mt-1 w-full rounded bg-charcoal-900 p-3 font-mono text-xs"
-                    rows={5}
-                    value={databaseResources}
-                    onChange={(event) => setDatabaseResources(event.target.value)}
-                  />
-                  <span className="text-xs text-steel-300">
-                    {JSON.stringify([{ name: "products", source: "database", table: "products",
-                      fields: ["name", "qty"], filters: ["name", "qty"], field_types: { qty: "number" } }])}
-                  </span>
-                </label>
-              )}
-
               {/* 3. Database Access Configuration (Optional & Encrypted) */}
               <div className="space-y-2 border-t border-[#56647a]/15 pt-3">
                 <div className="flex items-center justify-between">
@@ -565,51 +581,56 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
                   </label>
 
                   {enableDb ? (
-                    <div className="space-y-2.5 pt-1">
-                      <div className="grid gap-2.5 sm:grid-cols-2">
-                        <div>
-                          <label className="block text-[11px] text-[#56647a] mb-1">Database Type</label>
-                          <select
-                            value={dbType}
-                            onChange={(e) => setDbType(e.target.value)}
-                            className="w-full rounded-xl border border-cyan-500/30 bg-[#f5f7fa] px-3 py-2 text-xs text-ink outline-none focus:border-cyan-400"
-                          >
-                            <option value="mongodb">MongoDB (Atlas / Local)</option>
-                            <option value="postgresql">PostgreSQL</option>
-                            <option value="mysql">MySQL</option>
-                            <option value="mssql">Microsoft SQL Server</option>
-                            <option value="sqlite">SQLite (server file)</option>
-                            <option value="supabase">Supabase (PostgreSQL)</option>
+                    <div className="space-y-4 pt-1">
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <label className="text-xs font-semibold">Database Type
+                          <select className={connectionField} value={dbType==="mongodb"?"nosql":"sql"}
+                            onChange={event=>{setDbType(event.target.value==="nosql"?"mongodb":"postgresql");setDbUri("");}}>
+                            <option value="sql">SQL</option><option value="nosql">NoSQL</option>
                           </select>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] text-[#56647a] mb-1">Database / Schema Name</label>
-                          <input
-                            type="text"
-                            value={dbName}
-                            onChange={(e) => setDbName(e.target.value)}
-                            placeholder="e.g. universal_chatbot"
-                            className="w-full rounded-xl border border-cyan-500/30 bg-[#f5f7fa] px-3 py-2 text-xs text-ink outline-none focus:border-cyan-400"
-                          >
-                          </input>
-                        </div>
+                        </label>
+                        <label className="text-xs font-semibold">Database Engine
+                          <select className={connectionField} value={dbType} onChange={event=>{setDbType(event.target.value);setDbUri("");}}>
+                            {(dbType==="mongodb"?[["mongodb","MongoDB (Atlas / Local)"]]:sqlEngines).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+                          </select>
+                        </label>
+                        {dbType!=="sqlite" && <label className="text-xs font-semibold">Database Name
+                          <input className={connectionField} value={dbName} onChange={event=>setDbName(event.target.value)} placeholder="e.g. universal_chatbot"/>
+                        </label>}
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] text-[#56647a] mb-1">
-                          Database Connection URI (Encrypted before storage)
-                        </label>
-                        <input
-                          type="password"
-                          value={dbUri}
-                          onChange={(e) => setDbUri(e.target.value)}
-                          placeholder={isEdit ? "Leave blank to retain existing connection" : "Connection URI or SQLite file path"}
-                          className="w-full rounded-xl border border-cyan-500/30 bg-[#f5f7fa] px-3 py-2 font-mono text-xs text-cyan-800 outline-none focus:border-cyan-400"
-                        />
-                        <p className="mt-1 text-[10px] text-[#56647a]">
-                          🔒 Details are encrypted via AES-256 in database. Passwords are never returned in plaintext.
-                        </p>
-                      </div>
+                      {canBuildUri && <label className="block text-xs font-semibold">Connection Method
+                        <select className={connectionField} value={connectionMode} onChange={event=>setConnectionMode(event.target.value)}>
+                          <option value="uri">Connection URL / String</option><option value="details">Host and Credentials</option>
+                        </select>
+                      </label>}
+
+                      {canBuildUri && connectionMode==="details" ? <fieldset className="grid gap-3 sm:grid-cols-2">
+                        <legend className="mb-2 text-xs font-bold">Connection Details</legend>
+                        {[["host","Host","text"],["port","Port (optional)","text"],["user","Username","text"],["password","Password","password"]].map(([key,label,type])=><label key={key} className="text-xs font-semibold">{label}
+                          <input className={connectionField} type={type} autoComplete="off" required={key==="host"} value={connection[key]}
+                            onChange={event=>setConnection(previous=>({...previous,[key]:event.target.value}))}/>
+                        </label>)}
+                        <p className="text-xs text-steel-400 sm:col-span-2">Use a connection string if your provider requires TLS, Atlas SRV, or other connection options.</p>
+                      </fieldset> : <label className="block text-xs font-semibold">
+                        {dbType==="sqlite"?"Server-side SQLite File Path":"Connection URL / String"}
+                        <input type="password" autoComplete="off" value={dbUri} onChange={event=>setDbUri(event.target.value)}
+                          placeholder={isEdit?"Leave blank to retain existing connection":undefined} className={connectionField}/>
+                      </label>}
+                      <p className="text-xs text-steel-400">Connection credentials are encrypted before storage.</p>
+
+                      {!isEdit && <label className="block text-xs font-semibold">Schema &amp; Approved Resources (JSON)
+                        <textarea className={`${connectionField} font-mono`} rows={5} value={databaseResources}
+                          onChange={event=>setDatabaseResources(event.target.value)}/>
+                        <span className="mt-1 block break-all text-xs font-normal text-steel-400">
+                          Define approved {dbType==="mongodb"?"collections":"tables"} and fields. Example: {JSON.stringify([{
+                            name:"products",source:"database",
+                            ...(dbType==="mongodb"?{table:"products"}:{table:"products",...(["postgresql","supabase","mssql"].includes(dbType)?{schema:dbType==="mssql"?"dbo":"public"}:{})}),
+                            fields:["name","qty"],filters:["name","qty"],field_types:{qty:"number"}
+                          }])}
+                        </span>
+                      </label>}
+                      {isEdit && <p className="text-xs text-steel-400">Edit approved tables, collections, schemas, and fields in the application’s Data Sources panel.</p>}
                     </div>
                   ) : (
                     <p className="text-[11px] text-[#56647a]">

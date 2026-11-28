@@ -15,6 +15,7 @@ const projectSchema = new mongoose.Schema(
     company_name: { type: String, default: null },
     owner_user_id: { type: Number, default: null, index: true },
     created_by: { type: String, default: null },
+    approval_status: { type: String, enum: ["pending", "approved"], default: "approved" },
     is_active: { type: Boolean, default: true },
 
     // Universal Chatbot Platform Extensions

@@ -21,17 +21,24 @@ function loadInitialAuth() {
 
 export function AuthProvider({ children }) {
   const [auth, setAuth] = useState(loadInitialAuth);
+  const [reconnecting, setReconnecting] = useState(false);
 
   const logout = useCallback(() => {
     localStorage.removeItem(STORAGE_KEY);
     setAuth(null);
+    setReconnecting(false);
   }, []);
 
   useEffect(() => {
     const handleUnauthorized = () => {
       logout();
     };
-    const sync = () => setAuth(loadInitialAuth());
+    const sync = () => {
+      setAuth(loadInitialAuth());
+      setReconnecting(false);
+    };
+    const retrying = () => setReconnecting(true);
+    window.addEventListener("auth:reconnecting", retrying);
     window.addEventListener("auth:updated", sync);
     window.addEventListener("auth:unauthorized", handleUnauthorized);
     const syncTabs = event => {
@@ -42,6 +49,7 @@ export function AuthProvider({ children }) {
       window.removeEventListener("auth:unauthorized", handleUnauthorized);
       window.removeEventListener("auth:updated", sync);
       window.removeEventListener("storage", syncTabs);
+      window.removeEventListener("auth:reconnecting", retrying);
     };
   }, [logout]);
 
@@ -51,13 +59,22 @@ export function AuthProvider({ children }) {
     const refreshAt = (auth.last_refreshed_at || 0) + lifetime - Math.min(10000, lifetime / 5);
     let timer;
     let active = true;
+    let retryDelay = 2000;
+    let renewing = false;
 
     async function renew() {
+      if (renewing) return;
+      renewing = true;
       window.clearTimeout(timer);
       try {
         await refreshSession();
       } catch {
-        if (active) timer = window.setTimeout(renew, 5000);
+        if (active) {
+          timer = window.setTimeout(renew, retryDelay);
+          retryDelay = Math.min(30000, retryDelay * 2);
+        }
+      } finally {
+        renewing = false;
       }
     }
 
@@ -139,6 +156,7 @@ export function AuthProvider({ children }) {
         signup,
         logout,
         performTokenRefresh: refreshSession,
+        reconnecting,
       }}
     >
       {children}

@@ -1,3 +1,4 @@
+import DeleteConfirmation from "../components/DeleteConfirmation";
 import CommandDashboard from "../components/CommandDashboard";
 import DashboardIntelligence from "../components/DashboardIntelligence";
 import WorkspaceSettings from "./WorkspaceSettings";
@@ -29,6 +30,13 @@ export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
     return ()=>{alive=false;};
   },[global,revision,page,auth?.role,auth?.project_id]);
 
+  useEffect(()=>{
+    if (!global || view!=="projects") return;
+    const reload=()=>refresh(value=>value+1);
+    window.addEventListener("approvals:open",reload);
+    return ()=>window.removeEventListener("approvals:open",reload);
+  },[global,view]);
+
   async function saveAccess(id,role,project_id){
     try{
       await apiRequest(`/api/auth/users/${id}/access`,{method:"PATCH",body:{role,project_id}});
@@ -45,8 +53,7 @@ export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
       setPage(current=>Math.min(current,Math.max(1,Math.ceil(remaining/200))));
       refresh(value=>value+1);
     } catch(error) {
-      setError(error.message);
-      return error.message;
+      throw new Error(error.message || "Could not delete user.");
     }
   }
 
@@ -66,6 +73,7 @@ export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
 
       {view==="projects" && <ProjectUsage overview={overview} refresh={()=>refresh(x=>x+1)} setError={setError} onDeleted={id=>{
         setOverview(current=>({...current,projects:current.projects.filter(project=>project.id!==id)}));
+        window.dispatchEvent(new Event("approvals:changed"));
         refresh(value=>value+1);
       }}/>}
 
@@ -80,6 +88,7 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
   const [panel,setPanel]=useState("details");
   const [saving,setSaving]=useState(false);
   const [deleting,setDeleting]=useState(false);
+  const [deleteOpen,setDeleteOpen]=useState(false);
   const project=overview.projects.find(item=>String(item.id)===selected) || overview.projects[0];
   const usage=overview.usage?.find(item=>item._id===project?.id);
   const lastChat=usage?.last_activity ? new Date(usage.last_activity).toLocaleString() : "None recorded";
@@ -105,7 +114,6 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
 
   async function removeProject(){
     if(saving || deleting) return;
-    if(!window.confirm(`Permanently delete "${project.name}"? Its configuration will be removed and assigned users will be unassigned.`)) return;
     setDeleting(true);
     setError("");
     try {
@@ -113,10 +121,24 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
       setSelected(null);
       setPanel("details");
       onDeleted(project.id);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const pending=overview.projects.filter(item=>item.approval_status==="pending");
+
+  async function approve(item){
+    setSaving(true);
+    setError("");
+    try {
+      await apiRequest(`/api/auth/projects/${item.id}/approve`,{method:"PATCH"});
+      window.dispatchEvent(new Event("approvals:changed"));
+      refresh();
     } catch(error) {
       setError(error.message);
     } finally {
-      setDeleting(false);
+      setSaving(false);
     }
   }
 
@@ -142,6 +164,15 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
       </label>}
     </header>
 
+    {pending.length>0 && <section className="space-y-2 rounded-2xl border border-indigo-300/40 bg-charcoal-900 p-4">
+      <h3 className="font-extrabold">Pending Approvals <span className="text-steel-400">· {pending.length}</span></h3>
+      <p className="text-sm text-steel-400">Approval activates the application and publishes its API in Swagger UI.</p>
+      {pending.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-300/30 p-3">
+        <div><strong className="break-all">{item.name}</strong><p className="text-xs text-steel-400">{item.project_code} · {item.created_by||"Unknown creator"}</p></div>
+        <button type="button" disabled={saving||deleting} className={`${projectAction} disabled:opacity-60`} onClick={()=>approve(item)}>Approve Application</button>
+      </div>)}
+    </section>}
+
     {project ? <article key={project.id} className="rounded-[1.5rem] bg-gradient-to-br from-sky-400 via-indigo-400 to-violet-500 p-[2px] shadow-[0_12px_26px_rgba(66,76,157,0.18)]">
       <div className="overflow-hidden rounded-[1.4rem] bg-charcoal-900">
         <div className="relative isolate overflow-hidden border-b border-indigo-400/15 bg-gradient-to-br from-transparent via-indigo-400/5 to-sky-400/20 p-4 sm:p-6 lg:p-8">
@@ -154,10 +185,10 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
               <div className="flex flex-wrap items-center gap-2 sm:gap-4">
                 <h3 className="break-all text-2xl font-black tracking-tight lg:text-4xl">{project.name}</h3>
                 <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-bold ${project.is_active?"bg-emerald-100 text-emerald-800":"bg-slate-200 text-slate-700"}`}>
-                  <span className="size-2 rounded-full bg-current" aria-hidden="true"/>{project.is_active?"Live":"Inactive"}
+                  <span className="size-2 rounded-full bg-current" aria-hidden="true"/>{project.approval_status==="pending"?"Pending approval":project.is_active?"Live":"Inactive"}
                 </span>
               </div>
-              <p className="mt-1 break-all text-sm font-medium text-steel-400">{project.project_code} · {project.is_active?"Active":"Inactive"}</p>
+              <p className="mt-1 break-all text-sm font-medium text-steel-400">{project.project_code} · {project.approval_status==="pending"?"Pending approval":project.is_active?"Active":"Inactive"}</p>
               <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
                 <span className="flex items-center gap-2"><UserCircle size={18} className="shrink-0"/> Owner ID: {project.owner_user_id||"Unassigned"}</span>
                 <span className="flex min-w-0 items-center gap-2"><Layers size={18} className="shrink-0"/> <span className="break-all">Original creator: {project.created_by||"Unknown"}</span></span>
@@ -181,6 +212,12 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
           <button type="button" aria-controls="project-detail-panel" aria-pressed={panel==="owner"} onClick={()=>setPanel("owner")} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-700 px-4 py-2 text-sm font-bold text-white shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 aria-pressed:ring-2 aria-pressed:ring-violet-400"><UserPlus size={18}/> Assign owner</button>
           <button type="button" aria-controls="project-detail-panel" aria-pressed={panel==="usage"} onClick={()=>setPanel("usage")} className={`${projectAction} aria-pressed:bg-indigo-500/15`}><BarChart3 size={18}/> View usage</button>
           <button type="button" aria-controls="project-detail-panel" aria-pressed={panel==="settings"} onClick={()=>setPanel("settings")} className={`${projectAction} aria-pressed:bg-indigo-500/15`}><Settings size={18}/> Project settings</button>
+            <button type="button" disabled={saving || deleting} onClick={()=>setDeleteOpen(true)} className="inline-flex sm:ml-auto min-h-11 items-center gap-2 rounded-xl border border-rose-300 bg-rose-100 px-4 py-2 text-sm font-bold text-rose-800 hover:bg-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-500 disabled:opacity-50">
+              <Trash2 size={18} aria-hidden="true"/> {deleting?"Deleting…":"Delete Project"}
+            </button>
+          {deleteOpen && <DeleteConfirmation title="Delete Project" name={project.name}
+            description="This permanently removes the chatbot configuration and unassigns its users."
+            onClose={()=>setDeleteOpen(false)} onConfirm={removeProject}/>}
         </div>
         <section id="project-detail-panel" aria-labelledby="project-detail-heading" className="space-y-4 border-t border-indigo-400/15 bg-indigo-400/5 p-4 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -193,7 +230,7 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
           {panel==="details" && <ProjectDetailFields fields={[
             ["Project name",project.name],
             ["Project code",project.project_code],
-            ["Status",project.is_active?"Active":"Inactive"],
+            ["Status",project.approval_status==="pending"?"Pending approval":project.is_active?"Active":"Inactive"],
             ["Owner ID",project.owner_user_id||"Unassigned"],
             ["Original creator",project.created_by||"Unknown"],
             ["Created",project.created_at?new Date(project.created_at).toLocaleDateString():"Unknown"],
@@ -207,16 +244,11 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
             ["Activity",usage?.messages?"Chat activity recorded":"No chat activity yet"]
           ]}/>}
 
-          {panel==="settings" && <>
-            <ProjectDetailFields fields={[
+          {panel==="settings" && <ProjectDetailFields fields={[
               ["Project code",project.project_code],
-              ["Configured status",project.is_active?"Active":"Inactive"],
+              ["Configured status",project.approval_status==="pending"?"Pending approval":project.is_active?"Active":"Inactive"],
               ["Current owner ID",project.owner_user_id||"Unassigned"]
-            ]}/>
-            <button type="button" disabled={saving || deleting} onClick={removeProject} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-rose-300 bg-rose-100 px-4 py-2 text-sm font-bold text-rose-800 hover:bg-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-500 disabled:opacity-50">
-              <Trash2 size={18} aria-hidden="true"/> {deleting?"Deleting…":"Delete Project"}
-            </button>
-          </>}
+            ]}/>}
 
           {panel==="owner" && <form onSubmit={assignOwner} className="flex flex-wrap items-end gap-3">
             <label className="grid gap-1 text-sm font-semibold">New owner ID<input name="owner" type="number" min="1" step="1" required className="min-h-11 w-48 max-w-full rounded-xl border border-indigo-300/60 bg-charcoal-900 px-3"/></label>

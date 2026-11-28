@@ -107,10 +107,11 @@ async function answerQuestion(project, user, session, question, { onToken, signa
   const database = resources.filter(resource => resource.source === 'database');
   const apis = resources.filter(resource => resource.source === 'api');
   const dbMatch = selectResource(question, database, nlp, prior?.context?.last_resource);
-  const apiMatch = selectResource(question, apis, nlp, prior?.context?.last_resource);
+  const matchedApi = selectResource(question, apis, nlp, prior?.context?.last_resource);
   const dataCue = /\b(stock|price|cost|inventory|qty|quantity|list|count|how many)\b/i.test(question)
     || intent.is_category_query || intent.is_count_query || intent.price_max != null || intent.price_min != null;
-  const dbResource = dbMatch || (!apiMatch && dataCue && database.length === 1 ? database[0] : undefined);
+  const apiMatch = matchedApi || (dataCue && apis.length === 1 ? apis[0] : undefined);
+  const dbResource = dbMatch || (!matchedApi && dataCue && database.length === 1 ? database[0] : undefined);
 
   const result = {
     success: true, project_code: project.project_code, project_id: project.id,
@@ -158,7 +159,7 @@ async function answerQuestion(project, user, session, question, { onToken, signa
     }
   }
 
-  if (!evidence.length && apiMatch && !['general', 'web'].includes(intent.kind)) {
+  if (!evidence.length && apiMatch && intent.kind !== 'web' && (intent.kind !== 'general' || dataCue)) {
     try {
       const live = await runApi(project, { resource: apiMatch, operation: intent.is_count_query ? 'count' : 'list' });
       addRecords(apiMatch, live.rows, 'application_api', 'LIVE_API');

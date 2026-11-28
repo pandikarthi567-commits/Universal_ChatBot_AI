@@ -11,7 +11,7 @@ const userSchema = new mongoose.Schema(
     email_verified_at: { type: Date, default: null },
     google_sub: { type: String, unique: true, sparse: true },
     password_hash: { type: String, required: true },
-    role: { type: String, default: "client" },
+    role: { type: String, default: "user" },
     project_id: { type: Number, default: null, index: true },
 
     is_active: { type: Boolean, default: true },
