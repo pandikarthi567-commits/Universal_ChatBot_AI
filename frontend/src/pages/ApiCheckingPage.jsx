@@ -14,7 +14,8 @@ const prompts = [
 ];
 const sourceNames = {
   database: "Database", application_api: "Application API", project_context: "Project knowledge",
-  general_ai: "Local model · general knowledge", database_empty: "Database · no matching records",
+  openai_image: "OpenAI image generation",
+  general_ai: "OpenAI · general knowledge", database_empty: "Database · no matching records",
   database_error: "Database unavailable",
 };
 
@@ -97,9 +98,10 @@ export default function ApiCheckingPage({ initialProjectId }) {
 
   async function submit(event) {
     event.preventDefault();
+    const mode = event.nativeEvent.submitter?.value === 'image' ? 'image' : 'text';
     const text = question.trim();
     if (!project || !text || pending) return;
-    if (pdfOnly.test(text)) {
+    if (mode === 'text' && pdfOnly.test(text)) {
       const answered=messages.findLast(message=>message.response.data?.answer);
       if (!answered) {
         setError("Ask a question first, then type PDF to export its answer.");
@@ -118,7 +120,7 @@ export default function ApiCheckingPage({ initialProjectId }) {
     setQuestion("");
     try {
       const response = await streamQuestion({
-        sessionId, question: text, projectId: project.id, projectCode: project.project_code,
+        sessionId, question: text, mode, projectId: project.id, projectCode: project.project_code,
         signal: controller.signal, onToken: token => setDraft(previous => previous + token),
       });
       setMessages(previous => [...previous, { id: newSessionId(), text, response }]);
@@ -216,6 +218,14 @@ export default function ApiCheckingPage({ initialProjectId }) {
                   <span className="rounded-full bg-teal-50 p-2 text-teal-800"><Bot size={16} /></span>
                   <div className="min-w-0 rounded-2xl rounded-tl-sm border border-charcoal-750 bg-charcoal-950 px-4 py-3 text-sm">
                     <p className="whitespace-pre-wrap break-words">{response.data?.answer || "The API returned no answer."}</p>
+                    {response.data?.image?.base64 && <div className="mt-3 space-y-2">
+                      <img className="max-h-96 max-w-full rounded-xl" alt={text}
+                        src={'data:' + response.data.image.media_type + ';base64,' + response.data.image.base64} />
+                      <a className="studio-secondary text-xs" download="generated-image.png"
+                        href={'data:' + response.data.image.media_type + ';base64,' + response.data.image.base64}>
+                        <Download size={14} aria-hidden="true" /> Download image
+                      </a>
+                    </div>}
                     {sourceNames[response.data?.source] && <p className="mt-2 text-xs font-semibold text-steel-400">
                       {sourceNames[response.data.source]}
                     </p>}
@@ -265,17 +275,19 @@ export default function ApiCheckingPage({ initialProjectId }) {
           </div>
           {showInspector && latest && (
             <pre className="max-h-64 overflow-auto border-t border-charcoal-750 bg-charcoal-950 p-5 text-xs text-steel-200">
-              {JSON.stringify({ status: latest.response.status, latency_ms: latest.response.latencyMs, response: latest.response.data }, null, 2)}
+              {JSON.stringify({ status: latest.response.status, latency_ms: latest.response.latencyMs, response: latest.response.data }, (key, value) => key === 'base64' ? undefined : value, 2)}
             </pre>
           )}
           <form onSubmit={submit} className="space-y-2 border-t border-indigo-300/30 bg-charcoal-900/60 p-4 sm:p-5">
             {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
             <label className="sr-only" htmlFor="chat-question">Question</label>
-            <div className="flex items-end gap-2">
+            <div className="flex flex-wrap items-end gap-2">
               <textarea id="chat-question" ref={composer} className="min-w-0 flex-1 resize-y rounded-xl border border-indigo-300/70 bg-charcoal-900 px-3 py-2 text-sm shadow-sm focus-visible:outline focus-visible:outline-indigo-500" rows={2} maxLength={2000}
                 placeholder="Ask in English, Tamil, or Tanglish" value={question} disabled={!project || pending}
                 onChange={event => setQuestion(event.target.value)} />
-              <button type="submit" className={mainAction} disabled={!project || pending || !question.trim()}><Send size={16} /> Send</button>
+              <button type="submit" value="text" className={mainAction} disabled={!project || pending || !question.trim()}><Send size={16} /> Send</button>
+              <button type="submit" value="image" className="studio-secondary"
+                disabled={!project || pending || !question.trim()}>Generate Image</button>
             </div>
           </form>
         </section>

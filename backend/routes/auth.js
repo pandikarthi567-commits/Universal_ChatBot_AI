@@ -272,8 +272,13 @@ router.get('/ai-diagnostics', requireAdmin, async (req,res)=>{
  const { PYTHON_NLP_URL, localRequest } = require('../services/nlpService');
  const probe=async(url)=>{try{return (await axios.get(url,{...localRequest,timeout:3000})).data;}catch{return null;}};
  try {
- const [nlp,llm,knowledge]=await Promise.all([probe(PYTHON_NLP_URL+'/health'),probe('http://127.0.0.1:8002/health'),require('../models/ProjectKnowledge').countDocuments({})]);
- res.json({provider:'local',nlp:nlp?.status==='ok',nltk:nlp?.nltk_version||null,rag:{method:'BM25 passage ranking',knowledge_items:knowledge},llm:{reachable:!!llm,ready:llm?.ready===true,model:llm?.model||null,transformers:llm?.transformers||null,torch:llm?.torch||null,device:llm?.device||null}});
+ const [nlp,health,knowledge]=await Promise.all([probe(PYTHON_NLP_URL+'/health'),
+   require('../services/aiProviderManager').getProviderHealth(),require('../models/ProjectKnowledge').countDocuments({})]);
+ const provider=health.providers.openai;
+ res.json({provider:health.primary_provider,nlp:nlp?.status==='ok',nltk:nlp?.nltk_version||null,
+   rag:{method:'BM25 passage ranking',knowledge_items:knowledge},
+   llm:{configured:provider.configured,reachable:provider.reachable,ready:provider.ready,
+     model:provider.active_model,image_model:provider.image_model}});
  }catch{res.status(500).json({detail:'Diagnostics unavailable'});}
 });
 router.get("/global-chat-history/projects", requireAdmin, async (req,res)=>{

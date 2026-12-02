@@ -1,6 +1,5 @@
 [CmdletBinding()]
 param(
-    [string]$ModelPath = $env:LOCAL_MODEL_PATH,
     [switch]$Check,
     [switch]$SmokeTest
 )
@@ -22,7 +21,7 @@ function Start-ChatbotService($Name, $Executable, $Arguments, $Directory, $Healt
         if ($process.HasExited) { throw "$Name exited during startup. See $stderr." }
         try {
             $health = Invoke-RestMethod -Uri $HealthUrl -TimeoutSec 2
-            if ($Name -ne 'llm' -or $health.ready -eq $true) { return $health }
+            return $health
         } catch {
             # A starting worker may not be listening yet.
         }
@@ -56,7 +55,7 @@ console.log(JSON.stringify({
   databaseConfigured: Boolean(settings.MONGODB_URI),
   secretsConfigured: [access, refresh, encryption].every(value => value.trim().length >= 32) && access !== refresh,
   port: settings.PORT || '8000',
-  modelPath: settings.LOCAL_MODEL_PATH || ''
+  openAIConfigured: Boolean(settings.OPENAI_API_KEY?.trim())
 }));
 '@
     if ($LASTEXITCODE -ne 0) { throw 'Could not read backend configuration.' }
@@ -68,20 +67,12 @@ console.log(JSON.stringify({
     if (-not [int]::TryParse($settings.port, [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
         throw 'Set PORT to a number between 1 and 65535.'
     }
-    if ($port -in @(8001, 8002)) { throw 'Choose a backend port other than 8001 or 8002.' }
+    if ($port -eq 8001) { throw 'Choose a backend port other than 8001.' }
     & $python -c 'import uvicorn, fastapi, nltk, sklearn, symspellpy, multipart'
     if ($LASTEXITCODE -ne 0) { throw 'Install python/requirements.txt for the selected Python interpreter.' }
 
-    if (-not $ModelPath) { $ModelPath = $settings.modelPath }
-    if ($ModelPath) {
-        $env:LOCAL_MODEL_PATH = (Resolve-Path -LiteralPath $ModelPath).Path
-        if (-not (Test-Path -LiteralPath (Join-Path $env:LOCAL_MODEL_PATH 'config.json') -PathType Leaf)) {
-            throw 'The local checkpoint must contain config.json.'
-        }
-        & $python -c 'import torch, transformers, safetensors'
-        if ($LASTEXITCODE -ne 0) { throw 'Install python/requirements-local.txt for the selected Python interpreter.' }
-    } else {
-        Write-Warning 'No LOCAL_MODEL_PATH configured. NLP, database answers, and retrieval are available. Generated answers require the local model.'
+    if (-not $settings.openAIConfigured) {
+        Write-Warning 'Set OPENAI_API_KEY in backend/.env to enable generated answers and images.'
     }
 
     if ($Check) {
@@ -98,13 +89,7 @@ console.log(JSON.stringify({
     Write-Host "Service logs are in $logDirectory"
     $env:HOST = '127.0.0.1'
     $env:PORT = [string]$port
-    $env:HF_HUB_OFFLINE = '1'
-    $env:TRANSFORMERS_OFFLINE = '1'
-    $env:LOCAL_LLM_WARMUP = '1'
     Start-ChatbotService nlp $python '-m uvicorn main:app --host 127.0.0.1 --port 8001' $pythonDirectory 'http://127.0.0.1:8001/health' 45 | Out-Null
-    if ($ModelPath) {
-        Start-ChatbotService llm $python '-m uvicorn local_llm:app --host 127.0.0.1 --port 8002' $pythonDirectory 'http://127.0.0.1:8002/health' 180 | Out-Null
-    }
     $origin = "http://127.0.0.1:$port"
     $health = Start-ChatbotService backend $node 'server.js' $backendDirectory "$origin/api/health" 30
     if (-not $health.database_ready) {

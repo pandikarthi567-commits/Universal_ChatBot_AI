@@ -23,7 +23,7 @@ This guide covers installation, project registration, data access, chat behavior
 | React and Vite | `http://localhost:5173` | Account workspace, application setup, chat, and answer export |
 | Node.js and Express | `http://localhost:8000` | Authentication, permissions, project catalog, request routing, and read-only retrieval |
 | Python FastAPI NLP | `http://127.0.0.1:8001` | Text normalization, tokenization, entity extraction, project intent classification, and application analysis |
-| Python FastAPI generation | `http://127.0.0.1:8002` | Offline inference with a local Transformers checkpoint and PyTorch |
+| OpenAI generation | `https://api.openai.com/v1` | Text answers and generated images |
 | Platform MongoDB | `MONGODB_URI` | Accounts, projects, access assignments, documentation, and conversation metadata |
 | Application data sources | Per project | Approved application database resources and read-only API endpoints |
 
@@ -43,7 +43,7 @@ Two storage connections may be involved in a single request. Platform MongoDB re
 
 ## Windows setup
 
-Use Node.js 20 or newer, npm, Python 3.11, and a reachable MongoDB instance. An offline model checkpoint and the optional Python inference packages are needed for generated answers. Open PowerShell in the repository root.
+Use Node.js 20 or newer, npm, Python 3.11, and a reachable MongoDB instance. Configure an OpenAI API key for generated answers and images. Open PowerShell in the repository root.
 
 ```powershell
 npm.cmd ci --prefix backend
@@ -65,7 +65,8 @@ Run the last command only for a new setup. Keep the existing local configuration
 | `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_PASSWORD` | Bootstrap credentials for the super administrator |
 | `PORT`, `CORS_ORIGINS` | Backend listener port and allowed browser origins. Vite proxies to port 8000 by default. |
 | `JWT_ACCESS_EXPIRES_IN` | Access-token lifetime. The example uses `120s`. |
-| `LOCAL_LLM_TIMEOUT_MS` | Local generation request timeout. The default is 180000 milliseconds. |
+| `OPENAI_API_KEY` | Private server-side key for generated text and images. |
+| `OPENAI_MODEL`, `OPENAI_IMAGE_MODEL` | Text and image model IDs available to the configured OpenAI API project. |
 | `GOOGLE_CLIENT_ID` | Optional Google sign-in configuration |
 
 Use the included environment template and keep real credentials in the private runtime configuration. If the frontend is served separately from the built-in Vite development proxy, configure its API origin with `VITE_API_BASE_URL`.
@@ -87,24 +88,13 @@ npm.cmd run start --prefix backend
 npm.cmd run dev --prefix frontend
 ```
 
-`run_all.bat` is the single-command launcher. It builds the frontend, starts Python NLP, and starts Express to serve the site and API. If `LOCAL_MODEL_PATH` is set, it also starts the offline generation worker. Use the separate terminals above for development with Vite hot reload.
+`run_all.bat` is the single-command launcher. It builds the frontend, starts Python NLP, and starts Express to serve the site and API. Use the separate terminals above for development with Vite hot reload.
 
-### Enable offline generation
+### Enable OpenAI generation
 
-Install the optional packages from the repository root. Provision a compatible local Hugging Face checkpoint. The repository includes `python/download_model.py` for one-time installation of public weights and defaults to Qwen2.5-1.5B-Instruct. An existing checkpoint can be copied onto the machine before running it offline.
+Set `OPENAI_API_KEY` in the ignored `backend/.env` file and restart the backend. The chat's **Send** button requests a text answer. **Generate Image** creates an image from the prompt, which can be downloaded from the chat. API clients can send `"mode": "image"` with the usual project chat request.
 
-```powershell
-& .\python\.venv\Scripts\python.exe -m pip install -r python/requirements-local.txt
-Set-Location python
-$env:LOCAL_MODEL_PATH = 'C:\Models\Qwen2.5-1.5B-Instruct'
-$env:HF_HUB_OFFLINE = '1'
-$env:TRANSFORMERS_OFFLINE = '1'
-& .\.venv\Scripts\python.exe -m uvicorn local_llm:app --host 127.0.0.1 --port 8002
-```
-
-The Windows launcher runs a short generation check during startup, so the worker loads its checkpoint before accepting requests. When starting Uvicorn directly, set `LOCAL_LLM_WARMUP=1` for the same behavior. The worker uses CUDA when PyTorch detects it and otherwise runs on the CPU.
-
-On Windows, `run_local_llm.bat` starts the worker in offline mode. Run `run_local_llm.bat --check` for a smoke test that loads the actual checkpoint and generates an answer to a fixed sample question without starting a server.
+Chat text generation sends the question and any selected project evidence to OpenAI. Image mode sends the image prompt. Keep the API key in server configuration.
 
 ## Serving the built website
 
@@ -188,15 +178,15 @@ flowchart TD
     J --> K{"Matching API rows or RAG passages?"}
     K -->|Yes| L["Generate locally from evidence or return evidence"]
     K -->|No| M{"General question?"}
-    M -->|Yes| N["Answer with offline local LLM"]
+    M -->|Yes| N["Answer with OpenAI"]
     M -->|Project question| O["Ask for clarification or report source status"]
 ```
 
 1. **Validate access.** The API resolves the active project and checks the user's ownership or assignment. It validates the question and session limits and checks for explicit references to another registered project before querying that project's sources or invoking AI.
 2. **Understand the question.** NLP returns normalized text, language hints, lemmas, entities, and intent signals. Approved resource names and aliases help select the data source.
 3. **Read the application database first when applicable.** The planner builds a bounded read using approved fields and filters. Counts and rows are formatted directly from the result. An empty list ends the lookup with an explicit message.
-4. **Retrieve project evidence when applicable.** The engine can read an approved application API and rank passages from the project's knowledge base. It can ask the local model to compose a grounded answer. If the model fails, the engine can return the retrieved evidence.
-5. **Answer general questions locally.** A general question can use the offline model even when application database access is disabled. The application reports model unavailability when generation is required and the worker cannot answer.
+4. **Retrieve project evidence when applicable.** The engine can read an approved application API and rank passages from the project's knowledge base. It can ask OpenAI to compose a grounded answer. If the model fails, the engine can return the retrieved evidence.
+5. **Answer general questions with OpenAI.** The backend can generate general answers even when application database access is disabled.
 6. **Return and display the answer.** The UI preserves line breaks and shows the source when available. It can export an answer as PDF, plain text, Markdown, or JSON, and structured records as CSV.
 
 | Example question | Expected behavior |
@@ -205,14 +195,14 @@ flowchart TD
 | Product A stock irukka? | Return matching approved fields on separate lines, such as `name: Product A` and `qty: 2`. |
 | Show product B in stock | Report that no matching database records were found if the authorized query returns no rows. |
 | When does the support desk open? | Retrieve relevant material from this project's knowledge base when available. |
-| What is the difference between SQL and NoSQL? | Use the offline general model if project evidence is unnecessary. |
+| What is the difference between SQL and NoSQL? | Use OpenAI general answering if project evidence is unnecessary. |
 | Show Payroll Hub records while Catalog is selected | Return `PROJECT_MISMATCH` when Payroll Hub is a recognized registered project. |
 
 ## Local NLP, machine learning, and RAG
 
 - **NLP and NLTK:** The Python service cleans Unicode text, applies project vocabulary and spelling correction, and derives tokens, lemmas, keywords, entities, and language hints. English, Tamil, and Tanglish recognition depends on the words and project examples supplied.
 - **Intent ML:** Project profiles contain examples, normalization rules, thresholds, and entity definitions. The detector uses exact and fuzzy matching plus word and character TF-IDF features with logistic regression. It can return `Unknown` when known features are absent. If a project's profile cannot fit a classifier, chat can fit and cache a separate classifier from examples derived from that project's approved resource names and aliases.
-- **RAG:** The backend searches the selected project's knowledge and ranks matching passages with BM25. It checks keyword coverage before passing evidence to the local model. This retrieval path uses lexical features and NLP lemmas.
+- **RAG:** The backend searches the selected project's knowledge and ranks matching passages with BM25. It checks keyword coverage before passing evidence to OpenAI. This retrieval path uses lexical features and NLP lemmas.
 - **LLM and deep learning:** The optional Python model worker uses Transformers with PyTorch to run an existing causal language model. This is inference. Project intent training and generating an answer are separate operations from fine-tuning the LLM.
 - **Evaluation:** `python scripts/evaluate.py --all-local` fits and cross-validates local profile classifiers. `python scripts/evaluate.py PROTECT` resolves and evaluates a specific profile. The reported percentage measures intent classification. Normal chat requires no expected-answer dataset.
 
@@ -260,7 +250,7 @@ Streaming uses Server-Sent Events. Read the initial `thinking` event and any `to
 ## Storage and data boundaries
 
 - The backend scopes chats by project, caller, and session. Resource definitions and knowledge items are scoped to the selected application. Cross-project intent detection uses recognizable registered names or codes, while project authorization applies independently.
-- NLP and generation use hard-coded loopback addresses with proxies and redirects disabled. Live web search is unavailable in the chat flow. The model loads files from its local checkpoint directory.
+- Python NLP uses a loopback address. Generated text and images use the OpenAI API over HTTPS. Live web search is unavailable in the chat flow.
 - Configured databases and approved application APIs can run on another host. Those connections are required for live records. The application API retrieves approved endpoints without forwarding the raw chat prompt. If the entire deployment must stay on one machine, use local storage and local upstream services.
 - The backend validates identifiers, binds filter values, limits returned fields, and rejects sensitive resource fields by name. Database permissions remain responsible for applying any required business-level row restrictions.
 - The active chat routes are read-only. Legacy complete and confirm routes return 403. A generated fallback remains useful for general information and does not replace authoritative application data.
@@ -273,7 +263,7 @@ node --test tests/test_chat_workflow.js tests/test_rag_retrieval.js tests/test_u
 npm.cmd run build --prefix frontend
 ```
 
-Run these from the repository root with the required dependencies installed. The local Node tests cover real SQLite retrieval, scoped evidence retrieval, and cross-project rejection. The local LLM path is exercised with a test double in the chat workflow tests. Verify live generation separately with port 8002 running and a checkpoint installed.
+Run these from the repository root with the required dependencies installed. The local Node tests cover real SQLite retrieval, scoped evidence retrieval, and cross-project rejection. OpenAI requests are mocked in the workflow tests. Verify live text and image generation with a configured key.
 
 | Symptom | Check |
 | --- | --- |
@@ -285,7 +275,7 @@ Run these from the repository root with the required dependencies installed. The
 | No matching database records | Verify the actual values, allowed filters, aliases, and field types with a known record. |
 | Chat cannot query the database | Check the approved resource, database type, connection settings, and the application's read-only account. |
 | NLP falls back | Check port 8001 and its local NLTK resources. Use the NLP analysis route to inspect a sample question and intent. |
-| Local model unavailable | Check port 8002, PyTorch, Transformers, and `LOCAL_MODEL_PATH`. Review the model worker output and try a short general question after startup. |
+| OpenAI generation unavailable | Verify the server key and model access in the configured OpenAI API project. |
 | Answer content is stale | Check the response source. Update outdated knowledge items and verify live database or API configuration for changing facts. |
 
 For each real deployment, verify one live filtered lookup, one empty lookup, a documented project question, a general question with database access disabled, and a request that names another project. Confirm the response source and returned fields as well as the text.
@@ -308,7 +298,6 @@ For each real deployment, verify one live filtered lookup, one empty lookup, a d
 | `backend/services/nlpService.js` | Loopback NLP gateway and fallback |
 | `backend/services/aiProviderManager.js` | Loopback generation gateway |
 | `python/main.py`, `python/nlp/` | FastAPI NLP, intent ML, and text processing |
-| `python/local_llm.py` | Offline model worker |
 | `profiles/`, `scripts/evaluate.py` | Local project profiles and intent evaluation |
 
-Related references include [local AI setup](LOCAL_AI_ONLY.md), the [example environment](backend/.env.example), and the [Postman collection](Universal_ChatBot_API.postman_collection.json).
+Related references include the [example environment](backend/.env.example), and the [Postman collection](Universal_ChatBot_API.postman_collection.json).

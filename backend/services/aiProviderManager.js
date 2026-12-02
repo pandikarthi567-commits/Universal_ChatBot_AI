@@ -1,20 +1,54 @@
 'use strict';
 const axios = require('axios');
-const base = 'http://127.0.0.1:8002';
-const getProviderPriority = () => ['local'];
-async function generate(messages, {web=false,json=false,onToken,signal,timeoutMs,maxNewTokens}={}) {
-  signal?.throwIfAborted();
+
+const base = 'https://api.openai.com/v1';
+const textModel = () => process.env.OPENAI_MODEL?.trim() || 'gpt-5.5';
+const imageModel = () => process.env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-2.5-flare';
+const getProviderPriority = () => ['openai'];
+
+function requestOptions(signal, timeoutMs = 120000) {
+  const key = process.env.OPENAI_API_KEY?.trim();
+  if (!key) throw new Error('OPENAI_NOT_CONFIGURED');
+  return { headers: { Authorization: 'Bearer ' + key }, timeout: timeoutMs, signal, maxRedirects: 0 };
+}
+
+async function generate(messages, { web = false, json = false, onToken, signal, timeoutMs, maxNewTokens } = {}) {
   if (web) throw new Error('WEB_UNAVAILABLE');
-  const input = json ? [...messages,{role:'user',content:'Return only valid JSON, without Markdown fences.'}] : messages;
-  const timeout = Math.min(timeoutMs ?? Infinity, Number(process.env.LOCAL_LLM_TIMEOUT_MS) || 180000);
-  const payload = { messages: input, ...(maxNewTokens ? { max_new_tokens: maxNewTokens } : {}) };
-  const {data} = await axios.post(base+'/generate',payload,{timeout,signal,proxy:false,maxRedirects:0});
-  if (typeof data?.text !== 'string' || !data.text.trim()) throw new Error('AI_UNAVAILABLE');
-  if(onToken) onToken(data.text);
-  return {text:data.text,provider:'local',model:data.model,citations:[]};
+  const payload = { model: textModel(), input: messages, store: false };
+  if (json) payload.text = { format: { type: 'json_object' } };
+  if (maxNewTokens) payload.max_output_tokens = Math.max(256, maxNewTokens);
+  const { data } = await axios.post(base + '/responses', payload, requestOptions(signal, timeoutMs));
+  const answer = (data.output || []).filter(item => item.type === 'message' && item.role === 'assistant')
+    .flatMap(item => item.content || []).filter(part => part.type === 'output_text')
+    .map(part => part.text).join('');
+  if (!answer.trim() || data.status === 'incomplete') throw new Error('OPENAI_EMPTY_RESPONSE');
+  onToken?.(answer);
+  return { text: answer, provider: 'openai', model: data.model || payload.model, citations: [] };
 }
-async function getProviderHealth(){
-  const info = await axios.get(base+'/health',{timeout:3000,proxy:false,maxRedirects:0}).then(r=>r.data,()=>null);
-  return {primary_provider:'local',priority_order:['local'],providers:{local:{configured:!!info,reachable:!!info,ready:info?.ready===true,active_model:info?.model||null}}};
+
+async function generateImage(prompt, signal) {
+  const model = imageModel();
+  const { data } = await axios.post(base + '/images/generations', {
+    model, prompt, n: 1, size: '1024x1024', output_format: 'png',
+  }, requestOptions(signal, 180000));
+  const base64 = data.data?.[0]?.b64_json;
+  if (!base64) throw new Error('OPENAI_EMPTY_IMAGE');
+  return { provider: 'openai', model, image: { media_type: 'image/png', base64 } };
 }
-module.exports={generate,getProviderPriority,getProviderHealth};
+
+async function getProviderHealth() {
+  const configured = Boolean(process.env.OPENAI_API_KEY?.trim());
+  const model = textModel();
+  let response;
+  if (configured) {
+    response = await axios.get(base + '/models/' + encodeURIComponent(model), {
+      ...requestOptions(undefined, 3000), validateStatus: () => true,
+    }).catch(() => null);
+  }
+  return { primary_provider: 'openai', priority_order: ['openai'], providers: {
+    openai: { configured, reachable: Boolean(response), ready: response?.status === 200,
+      active_model: model, image_model: imageModel() },
+  } };
+}
+
+module.exports = { generate, generateImage, getProviderPriority, getProviderHealth };

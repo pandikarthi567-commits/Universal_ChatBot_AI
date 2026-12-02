@@ -67,7 +67,9 @@ async function ask(req, res) {
       return res.status(400).json({ detail: 'session_id (1-128 chars) and question (1-2000 chars) are required' });
     }
 
-    const answer = await answerQuestion(project, req.user, b.session_id.trim(), b.question.trim());
+    const mode = b.mode ?? 'text';
+    if (mode !== 'text' && mode !== 'image') return res.status(400).json({ detail: 'Invalid chat mode' });
+    const answer = await answerQuestion(project, req.user, b.session_id.trim(), b.question.trim(), { mode });
     res.json(answer);
   } catch (err) {
     console.error('Universal query failed:', err);
@@ -111,6 +113,9 @@ async function streamAsk(req, res) {
     return res.status(400).json({ detail: 'session_id and question required' });
   }
 
+  const mode = b.mode ?? 'text';
+  if (mode !== 'text' && mode !== 'image') return res.status(400).json({ detail: 'Invalid chat mode' });
+
   // Set headers for SSE streaming
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -128,7 +133,7 @@ async function streamAsk(req, res) {
   try {
     send({ status: 'thinking' });
     const result = await answerQuestion(project, req.user, sessionId, question, {
-      signal: controller.signal,
+      signal: controller.signal, mode,
       onToken: token => send({ token }),
     });
     send({ done: true, result });

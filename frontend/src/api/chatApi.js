@@ -16,12 +16,13 @@ export function analyzeQuestion({ question, projectId = null, projectCode = null
   });
 }
 
-export function askQuestion({ sessionId, question, projectId = null, projectCode = null, httpMethod = null, formData = null }) {
+export function askQuestion({ sessionId, question, projectId = null, projectCode = null, httpMethod = null, formData = null, mode = 'text' }) {
   return apiRequest(projectCode ? `/api/chat/${encodeURIComponent(projectCode.toLowerCase())}` : "/api/chat/ask", {
     method: "POST",
     body: {
       session_id: sessionId,
       question,
+      mode,
       ...(projectId ? { project_id: Number(projectId) } : {}),
       ...(projectCode ? { project_code: projectCode } : {}),
       ...(httpMethod ? { http_method: httpMethod } : {}),
@@ -86,11 +87,11 @@ export function clearAllHistory() {
   });
 }
  
-export async function streamQuestion({ projectCode, projectId, sessionId, question, onToken, signal }) {
+export async function streamQuestion({ projectCode, projectId, sessionId, question, mode = 'text', onToken, signal }) {
   const started = performance.now();
   const response = await apiRequest('/api/chat/' + encodeURIComponent(projectCode) + '/stream', {
     method: 'POST', headers: { Accept: 'text/event-stream' }, stream: true, signal,
-    body: { project_id: projectId, session_id: sessionId, question },
+    body: { project_id: projectId, session_id: sessionId, question, mode },
   });
   const reader = response.data.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';

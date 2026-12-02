@@ -264,6 +264,7 @@ async function getDynamicSwaggerSpec(projectCode) {
           required: ["session_id", "question"],
           properties: {
             session_id: { type: "string", minLength: 1, maxLength: 128, example: "swagger-test" },
+            mode: { type: "string", enum: ["text", "image"], default: "text" },
             question: { type: "string", minLength: 1, maxLength: 2000, example: "What information is available in this project?" },
             project_code: { type: "string", description: "Optional project selection. It must match the project in the URL when present." },
           },

@@ -27,18 +27,34 @@ test('NLP posts questions to loopback without a proxy or redirects', async conte
   assert.equal(result.detected_intent, 'Unknown');
 });
 
-test('generation sends prompts only to the local model worker', async context => {
+test('OpenAI generation sends text and image requests using the server key', async context => {
   const post = axios.post;
-  context.after(() => { axios.post = post; });
+  const previousKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-openai-key';
+  context.after(() => {
+    axios.post = post;
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+  });
   axios.post = async (url, body, options) => {
-    assert.equal(url, 'http://127.0.0.1:8002/generate');
-    assert.deepEqual(body.messages, [{ role: 'user', content: 'What is a database?' }]);
-    assert.equal(options.proxy, false);
+    assert.equal(options.headers.Authorization, 'Bearer test-openai-key');
     assert.equal(options.maxRedirects, 0);
-    return { data: { text: 'A database stores organized data.', model: 'fixture' } };
+    if (url === 'https://api.openai.com/v1/images/generations') {
+      assert.equal(body.prompt, 'Create a project logo');
+      assert.equal(body.output_format, 'png');
+      return { data: { data: [{ b64_json: 'fixture-image' }] } };
+    }
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    assert.deepEqual(body.input, [{ role: 'user', content: 'What is a database?' }]);
+    assert.equal(body.store, false);
+    return { data: { model: 'fixture', output: [{ type: 'message', role: 'assistant',
+      content: [{ type: 'output_text', text: 'A database stores organized data.' }] }] } };
   };
   const result = await ai.generate([{ role: 'user', content: 'What is a database?' }]);
-  assert.equal(result.provider, 'local');
+  assert.equal(result.provider, 'openai');
+  assert.equal(result.text, 'A database stores organized data.');
+  const image = await ai.generateImage('Create a project logo');
+  assert.deepEqual(image.image, { media_type: 'image/png', base64: 'fixture-image' });
 });
 
 test('chat API uses approved sources and ignores legacy inline answer text', async context => {
@@ -52,9 +68,9 @@ test('chat API uses approved sources and ignores legacy inline answer text', asy
   await new Promise(resolve => db.close(resolve));
   context.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const original = [nlpService.processQuestionWithNLP, ai.generate, Endpoint.findOne, axios.get, Project.findOne, Project.find];
+  const original = [nlpService.processQuestionWithNLP, ai.generate, ai.generateImage, Endpoint.findOne, axios.get, Project.findOne, Project.find];
   context.after(() => {
-    [nlpService.processQuestionWithNLP, ai.generate, Endpoint.findOne, axios.get, Project.findOne, Project.find] = original;
+    [nlpService.processQuestionWithNLP, ai.generate, ai.generateImage, Endpoint.findOne, axios.get, Project.findOne, Project.find] = original;
   });
   Project.find = () => ({ select: () => ({ lean: async () => [] }) });
 
@@ -70,7 +86,7 @@ test('chat API uses approved sources and ignores legacy inline answer text', asy
       const { question, resources } = JSON.parse(input);
       assert.deepEqual(resources.map(item => item.name), ['shipping', 'reset_help']);
       const resource = question.includes('credentials') ? 'reset_help' : 'unapproved_resource';
-      return { text: JSON.stringify({ resource }), provider: 'local' };
+      return { text: JSON.stringify({ resource }), provider: 'openai' };
     }
     sentEvidence = input.startsWith('{') ? JSON.parse(input).evidence : undefined;
     return { text: 'Fixture answer', provider: 'fixture', model: 'fixture' };
@@ -87,14 +103,18 @@ test('chat API uses approved sources and ignores legacy inline answer text', asy
     return { data: 'Use Forgot Password from the sign-in page.' };
   };
 
+  ai.generateImage = async prompt => {
+    assert.equal(prompt, 'Create a catalog banner');
+    return { provider: 'openai', model: 'fixture-image-model', image: { media_type: 'image/png', base64: 'fixture' } };
+  };
   const { ask } = require('../backend/universal/routes');
-  async function request(project, question) {
+  async function request(project, question, mode) {
     Project.findOne = async query => {
       assert.equal(query.project_code, project.project_code);
       return project;
     };
     const request = { params: { projectCode: project.project_code }, user: { project_id: project.id, user_id: 1 },
-      body: { question, session_id: 'test' } };
+      body: { question, mode, session_id: 'test' } };
     let body;
     await ask(request, { json(value) { body = value; }, status(code) { assert.fail('Unexpected status ' + code); } });
     return body;
@@ -105,19 +125,25 @@ test('chat API uses approved sources and ignores legacy inline answer text', asy
   const project = { id: 4, project_code: 'CATALOG', base_url: 'https://project.example',
     db_access_enabled: true, db_config: { db_type: 'sqlite', uri: file },
     metadata: { universal: { resources: [products] } } };
+  const image = await request(project, 'Create a catalog banner', 'image');
+  assert.equal(image.response_type, 'IMAGE');
+  assert.equal(image.project_id, project.id);
+  assert.deepEqual(image.image, { media_type: 'image/png', base64: 'fixture' });
+  assert.equal(modelCalls, 0);
+
   let result = await request(project, 'How many products?');
   assert.equal(result.source, 'database');
-  assert.equal(result.answer, 'Total: 2');
-  assert.equal(sentEvidence, undefined);
+  assert.equal(result.answer, 'Fixture answer');
+  assert.deepEqual(sentEvidence, [{ total: 2 }]);
   result = await request(project, 'Product A stock irukka?');
   assert.deepEqual(result.data, [{ name: 'Product A', qty: 2, price: 25 }]);
-  assert.equal(result.answer, 'name: Product A\nqty: 2\nprice: 25');
+  assert.deepEqual(sentEvidence, [{ name: 'Product A', qty: 2, price: 25 }]);
   result = await request(project, 'What is the price of Product A?');
-  assert.equal(result.answer, 'Product A — price: 25.');
-  assert.equal(modelCalls, 0);
+  assert.equal(result.answer, 'Fixture answer');
+  assert.equal(modelCalls, 3);
   result = await request(project, 'How many products are in stock?');
-  assert.equal(result.answer, 'Total: 1');
-  assert.equal(modelCalls, 0);
+  assert.deepEqual(sentEvidence, [{ total: 1 }]);
+  assert.equal(modelCalls, 4);
   result = await request(project, 'How many active products?');
   assert.equal(result.metadata.databaseQueried, false);
   assert.match(result.answer, /specify/);
