@@ -42,10 +42,7 @@ export function refreshSession() {
   if (pendingRefresh?.refreshToken === refreshToken) return pendingRefresh.promise;
 
   const request = { refreshToken };
-  request.promise = rotateTokens(refreshToken).catch(error => {
-    if (getStoredRefreshToken() === refreshToken) window.dispatchEvent(new Event("auth:reconnecting"));
-    throw error;
-  }).finally(() => {
+  request.promise = rotateTokens(refreshToken).finally(() => {
     if (pendingRefresh === request) pendingRefresh = null;
   });
   pendingRefresh = request;
@@ -55,7 +52,6 @@ export function refreshSession() {
 async function rotateTokens(refreshToken) {
   const response = await fetch(`${API_BASE}/api/auth/refresh`, {
     method: "POST",
-    signal: AbortSignal.timeout(10000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ refresh_token: refreshToken }),
   });

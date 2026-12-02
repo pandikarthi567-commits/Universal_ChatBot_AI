@@ -58,7 +58,7 @@ from analyzer.static_analyzer import (
 )
 from nlp.answer_composer import as_list, compose_answer
 from nlp.entity_extractor import extract_entities
-from nlp.intent_detector import IntentCandidate, detect_intent
+from nlp.intent_detector import IntentCandidate, detect_intent, train_resource_intent_model
 from nlp.keyword_extractor import extract_keywords_and_phrases
 from nlp.nltk_setup import ensure_nltk_resources
 from nlp.preprocessing import (
@@ -81,7 +81,7 @@ logger = logging.getLogger("python_nlp")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting Universal NLP Microservice on Port 8001 (Zero DB)...")
-    ensure_nltk_resources(download_missing=True)
+    ensure_nltk_resources(download_missing=False)
     logger.info("NLTK resources verified. NLP ready.")
     yield
     logger.info("Shutting down Universal NLP Microservice.")
@@ -126,6 +126,7 @@ class NLPProcessRequest(BaseModel):
     project_code: str | None = None
     candidates: list[CandidateIntentModel] = Field(default_factory=list)
     extra_statuses: list[str] = Field(default_factory=list)
+    use_resource_model: bool = False
 
 
 class NLPProcessResponse(BaseModel):
@@ -232,14 +233,26 @@ def process_nlp(payload: NLPProcessRequest) -> NLPProcessResponse:
             for c in payload.candidates
         ]
 
+    use_resource_model = payload.use_resource_model and not getattr(ctx.intent_model, "pipeline", None)
     match = detect_intent(
         normalized_question=normalized,
         raw_question=cleaned,
         entities=entities,
         profile=profile,
         intent_model=ctx.intent_model,
-        candidates=cand_objs,
+        candidates=None if use_resource_model else cand_objs,
     )
+    if use_resource_model and match.intent_name == "Unknown":
+        resources = tuple(
+            (candidate.intent_name, tuple(example[:240] for example in candidate.sample_utterances[:32]))
+            for candidate in payload.candidates[:100] if candidate.sample_utterances
+        )
+        if resources:
+            model = train_resource_intent_model(profile.project_code, resources)
+            resource_entities = dict(entities)
+            resource_match = detect_intent(normalized, cleaned, resource_entities, profile, model)
+            if resource_match.confidence >= 0.75 and resource_match.intent_name != "Unknown":
+                match, entities = resource_match, resource_entities
 
     detected_intent_name = match.intent_name
     confidence = match.confidence

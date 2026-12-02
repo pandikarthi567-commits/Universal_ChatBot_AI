@@ -40,7 +40,7 @@ async function completeExternalExecution({
     throw new Error(`Project ID mismatch for correlation_id '${correlationId}'.`);
   }
 
-  const project = await Project.findOne({ id: action.project_id, is_active:true, approval_status:{$ne:"pending"} });
+  const project = await Project.findOne({ id: action.project_id });
   const endpoint = action.endpoint_id ? await Endpoint.findOne({ id: action.endpoint_id }) : null;
 
   // Generate natural answer from external result
@@ -132,7 +132,7 @@ async function confirmPendingAction({
     throw new Error(`Action '${correlationId}' has expired.`);
   }
 
-  const project = await Project.findOne({ id: action.project_id, is_active:true, approval_status:{$ne:"pending"} });
+  const project = await Project.findOne({ id: action.project_id });
   if (!project) throw new Error("Project not found.");
 
   // If user declined / cancelled

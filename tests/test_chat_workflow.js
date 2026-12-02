@@ -5,33 +5,74 @@ const os = require('node:os');
 const path = require('node:path');
 const sqlite3 = require('../backend/node_modules/sqlite3');
 const axios = require('../backend/node_modules/axios');
+const mongoose = require('../backend/node_modules/mongoose');
 const Endpoint = require('../backend/models/Endpoint');
 const Project = require('../backend/models/Project');
+const Conversation = require('../backend/models/Conversation');
+const ProjectKnowledge = require('../backend/models/ProjectKnowledge');
 const nlpService = require('../backend/services/nlpService');
 const ai = require('../backend/services/aiProviderManager');
 
-test('chat API routes database, upstream API, and registered text through the approved sources', async context => {
+test('NLP posts questions to loopback without a proxy or redirects', async context => {
+  const post = axios.post;
+  context.after(() => { axios.post = post; });
+  axios.post = async (url, body, options) => {
+    assert.equal(url, 'http://127.0.0.1:8001/api/nlp/process');
+    assert.equal(body.question, 'Example question');
+    assert.equal(options.proxy, false);
+    assert.equal(options.maxRedirects, 0);
+    return { data: { detected_intent: 'Unknown' } };
+  };
+  const result = await nlpService.processQuestionWithNLP({ question: 'Example question' });
+  assert.equal(result.detected_intent, 'Unknown');
+});
+
+test('generation sends prompts only to the local model worker', async context => {
+  const post = axios.post;
+  context.after(() => { axios.post = post; });
+  axios.post = async (url, body, options) => {
+    assert.equal(url, 'http://127.0.0.1:8002/generate');
+    assert.deepEqual(body.messages, [{ role: 'user', content: 'What is a database?' }]);
+    assert.equal(options.proxy, false);
+    assert.equal(options.maxRedirects, 0);
+    return { data: { text: 'A database stores organized data.', model: 'fixture' } };
+  };
+  const result = await ai.generate([{ role: 'user', content: 'What is a database?' }]);
+  assert.equal(result.provider, 'local');
+});
+
+test('chat API uses approved sources and ignores legacy inline answer text', async context => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-workflow-'));
   const file = path.join(dir, 'catalog.sqlite');
   const db = new sqlite3.Database(file);
   await new Promise((resolve, reject) => db.exec(
-    "CREATE TABLE products (name TEXT, qty INT, internal_note TEXT); INSERT INTO products VALUES ('Product A', 2, 'private');",
+    "CREATE TABLE products (name TEXT, qty INT, price INT, internal_note TEXT); INSERT INTO products VALUES ('Product A', 2, 25, 'private'), ('Product C', 0, 50, 'private');",
     error => error ? reject(error) : resolve()
   ));
   await new Promise(resolve => db.close(resolve));
   context.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const original = [nlpService.processQuestionWithNLP, ai.generate, Endpoint.findOne, axios.get, Project.findOne];
+  const original = [nlpService.processQuestionWithNLP, ai.generate, Endpoint.findOne, axios.get, Project.findOne, Project.find];
   context.after(() => {
-    [nlpService.processQuestionWithNLP, ai.generate, Endpoint.findOne, axios.get, Project.findOne] = original;
+    [nlpService.processQuestionWithNLP, ai.generate, Endpoint.findOne, axios.get, Project.findOne, Project.find] = original;
   });
+  Project.find = () => ({ select: () => ({ lean: async () => [] }) });
 
   nlpService.processQuestionWithNLP = async ({ question }) => ({
     detected_intent: question.includes('account recovery') ? 'reset_help' : null, confidence: 0.95, language_hint: 'en',
   });
   let sentEvidence;
-  ai.generate = async messages => {
-    sentEvidence = JSON.parse(messages.at(-1).content).evidence;
+  let modelCalls = 0;
+  ai.generate = async (messages, options) => {
+    modelCalls++;
+    const input = messages.at(-1).content;
+    if (options.json) {
+      const { question, resources } = JSON.parse(input);
+      assert.deepEqual(resources.map(item => item.name), ['shipping', 'reset_help']);
+      const resource = question.includes('credentials') ? 'reset_help' : 'unapproved_resource';
+      return { text: JSON.stringify({ resource }), provider: 'local' };
+    }
+    sentEvidence = input.startsWith('{') ? JSON.parse(input).evidence : undefined;
     return { text: 'Fixture answer', provider: 'fixture', model: 'fixture' };
   };
   Endpoint.findOne = async query => {
@@ -60,18 +101,32 @@ test('chat API routes database, upstream API, and registered text through the ap
   }
 
   const products = { source: 'database', name: 'products', table: 'products',
-    fields: ['name', 'qty'], filters: ['name', 'qty'], field_types: { qty: 'number' } };
+    fields: ['name', 'qty', 'price'], filters: ['name', 'qty', 'price'], field_types: { qty: 'number', price: 'number' } };
   const project = { id: 4, project_code: 'CATALOG', base_url: 'https://project.example',
     db_access_enabled: true, db_config: { db_type: 'sqlite', uri: file },
     metadata: { universal: { resources: [products] } } };
   let result = await request(project, 'How many products?');
   assert.equal(result.source, 'database');
-  assert.deepEqual(sentEvidence, [{ total: 1 }]);
+  assert.equal(result.answer, 'Total: 2');
+  assert.equal(sentEvidence, undefined);
   result = await request(project, 'Product A stock irukka?');
-  assert.deepEqual(result.data, [{ name: 'Product A', qty: 2 }]);
-  assert.deepEqual(sentEvidence, result.data);
+  assert.deepEqual(result.data, [{ name: 'Product A', qty: 2, price: 25 }]);
+  assert.equal(result.answer, 'name: Product A\nqty: 2\nprice: 25');
+  result = await request(project, 'What is the price of Product A?');
+  assert.equal(result.answer, 'Product A — price: 25.');
+  assert.equal(modelCalls, 0);
+  result = await request(project, 'How many products are in stock?');
+  assert.equal(result.answer, 'Total: 1');
+  assert.equal(modelCalls, 0);
+  result = await request(project, 'How many active products?');
+  assert.equal(result.metadata.databaseQueried, false);
+  assert.match(result.answer, /specify/);
+  project.metadata.universal.answer_text = 'Product B is in stock.';
+  sentEvidence = undefined;
   result = await request(project, 'Show product B in stock');
   assert.equal(result.source, 'database_empty');
+  assert.match(result.answer, /no matching database records/i);
+  assert.equal(sentEvidence, undefined);
 
   project.db_access_enabled = false;
   project.metadata.universal.resources = [products,
@@ -83,11 +138,47 @@ test('chat API routes database, upstream API, and registered text through the ap
   assert.equal(result.metadata.databaseQueried, false);
   assert.equal(sentEvidence[0].text, 'Use Forgot Password from the sign-in page.');
 
+  result = await request(project, 'Show how I regain access to this application after losing my credentials');
+  assert.equal(result.metadata.agentSelectedResource, 'reset_help');
+  assert.equal(result.source, 'application_api');
+  assert.equal(sentEvidence[0].text, 'Use Forgot Password from the sign-in page.');
+
   project.metadata.universal.answer_text = 'The support desk opens at 9 AM.';
+  sentEvidence = undefined;
+  result = await request(project, 'Show this project support desk hours');
+  assert.equal(result.source, 'none');
+  assert.equal(sentEvidence, undefined);
+  result = await request(project, 'How many planets are in the Solar System?');
+  assert.equal(result.source, 'general_ai');
+  assert.equal(result.answer, 'Fixture answer');
+  assert.equal(sentEvidence, undefined);
+
+  const previousConversationFind = Conversation.findOne;
+  const previousKnowledgeFind = ProjectKnowledge.find;
+  const previousReadyState = mongoose.connection.readyState;
+  context.after(() => {
+    Conversation.findOne = previousConversationFind;
+    ProjectKnowledge.find = previousKnowledgeFind;
+    mongoose.connection.readyState = previousReadyState;
+  });
+  Project.find = filter => {
+    assert.deepEqual(filter, { id: { $ne: project.id } });
+    return { select: () => ({ lean: async () => [{ name: 'Payroll Hub', project_code: 'PAYROLL' }] }) };
+  };
+  Conversation.findOne = () => assert.fail('Cross-project questions must stop before conversation lookup');
+  mongoose.connection.readyState = 1;
+  const callsBeforeMismatch = modelCalls;
+  result = await request(project, 'Show payroll hub records');
+  assert.equal(result.response_type, 'PROJECT_MISMATCH');
+  assert.equal(modelCalls, callsBeforeMismatch);
+
+  Conversation.findOne = async () => null;
+  ProjectKnowledge.find = async filter => {
+    assert.deepEqual(filter, { project_id: project.id, is_active: true });
+    return [{ title: 'Support desk hours', content: 'The support desk opens at 9 AM.', source: 'handbook' }];
+  };
   result = await request(project, 'When does the support desk open?');
   assert.equal(result.source, 'project_context');
-  assert.equal(result.answer, 'Fixture answer');
-  result = await request(project, 'xyzzy');
-  assert.equal(result.source, 'none');
-  assert.match(result.answer, /could not find matching/i);
+  assert.deepEqual(result.sources, ['Support desk hours']);
+  assert.equal(sentEvidence[0].content, 'The support desk opens at 9 AM.');
 });

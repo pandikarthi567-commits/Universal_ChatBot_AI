@@ -1,10 +1,10 @@
 """
-Profile Intent Evaluation Tool.
-Runs Stratified K-Fold cross-validation over intent examples, prints accuracy,
+Project intent model training and evaluation.
+Runs stratified cross-validation through the runtime intent detector and prints accuracy,
 per-intent precision/recall/F1, confusion matrix, and warns if any intent has < 10 examples.
-Usage: python scripts/evaluate.py <project_code>
-ZERO domain-specific words.
+Usage: python scripts/evaluate.py <project_code> or python scripts/evaluate.py --all-local
 """
+import argparse
 from collections import Counter
 from pathlib import Path
 import sys
@@ -16,18 +16,17 @@ warnings.filterwarnings("ignore")
 root_dir = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root_dir / "python"))
 
-import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
-from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.model_selection import StratifiedKFold
 
-from nlp.profile_loader import load_profile
+from nlp.intent_detector import detect_intent, normalize_intent_example
+from nlp.entity_extractor import extract_entities
+from nlp.preprocessing import preprocess_text
+from nlp.profile_loader import build_profile_context, load_profile
+from nlp.profile_models import ProjectProfile
 
 
-def evaluate_project(project_code: str):
-    ctx = load_profile(project_code)
+def evaluate_project(ctx):
     profile = ctx.profile
 
     print("=" * 70)
@@ -47,7 +46,7 @@ def evaluate_project(project_code: str):
     labels_by_example: dict[str, str] = {}
     for it in profile.intents:
         for ex in it.examples:
-            norm_ex = " ".join(ex.casefold().split())
+            norm_ex = normalize_intent_example(ex)
             if not norm_ex:
                 continue
             if norm_ex in labels_by_example and labels_by_example[norm_ex] != it.name:
@@ -63,21 +62,31 @@ def evaluate_project(project_code: str):
 
     print(f"\nRunning {n_splits}-Fold Stratified Cross-Validation on {len(X)} examples across {len(counts)} intents...")
 
-    word_vec = TfidfVectorizer(analyzer="word", ngram_range=(1, 2), min_df=1)
-    char_vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 5), min_df=1)
-    union = FeatureUnion([("word", word_vec), ("char", char_vec)])
-    clf = LogisticRegression(C=5.0, max_iter=600, solver="lbfgs")
-    pipe = Pipeline([("feats", union), ("clf", clf)])
-
     cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
-    y_pred = cross_val_predict(pipe, X, y, cv=cv)
+    y_pred = ["Unknown"] * len(X)
+    for train_indices, test_indices in cv.split(X, y):
+        training = {intent.name: [] for intent in profile.intents}
+        for index in train_indices:
+            training[y[index]].append(X[index])
+        fold_intents = [
+            intent.model_copy(update={"examples": training[intent.name]})
+            for intent in profile.intents
+        ]
+        fold = build_profile_context(profile.model_copy(update={"intents": fold_intents}))
+        for index in test_indices:
+            question = X[index]
+            normalized = preprocess_text(question, profile.normalization_lexicon, fold.symspell, fold.vocabulary)
+            entities = extract_entities(question, normalized, fold.profile)
+            y_pred[index] = detect_intent(
+                normalized, question, entities, fold.profile, fold.intent_model
+            ).intent_name
 
     acc = accuracy_score(y, y_pred)
     print("\n" + "=" * 70)
-    print(f"  Intent classifier accuracy (cross-validation): {acc * 100:.2f}%")
+    print(f"  Runtime intent accuracy (cross-validation): {acc * 100:.2f}%")
     print("=" * 70)
 
-    labels = sorted(list(counts.keys()))
+    labels = sorted(set(y) | set(y_pred))
     print("\nPer-Intent Precision, Recall, and F1-Score:")
     print("-" * 70)
     print(classification_report(y, y_pred, labels=labels, zero_division=0))
@@ -98,10 +107,25 @@ def evaluate_project(project_code: str):
         print(f"  [{idx:>2}] {label}")
 
     print("=" * 70)
-    print("This measures intent classification only. End-to-end answer accuracy requires separately labeled questions and expected answers.")
     print(f"Evaluation complete for '{profile.project_code}'.\n")
 
 
 if __name__ == "__main__":
-    code = sys.argv[1] if len(sys.argv) > 1 else "protect"
-    evaluate_project(code)
+    parser = argparse.ArgumentParser(description="Train and evaluate project intent models.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("project_code", nargs="?")
+    selection.add_argument("--all-local", action="store_true", help="Use every JSON file in profiles/.")
+    args = parser.parse_args()
+    if args.all_local:
+        profiles = sorted((root_dir / "profiles").glob("*.json"))
+        if not profiles:
+            parser.error("No local profiles found.")
+        for path in profiles:
+            profile = ProjectProfile.model_validate_json(path.read_text(encoding="utf-8"))
+            ctx = build_profile_context(profile)
+            if ctx.intent_model.pipeline is None:
+                parser.error(f"Could not fit an intent classifier for {profile.project_code}.")
+            print(f"Fitted {profile.project_code} on {len(ctx.intent_model.exact_map)} distinct labeled examples.")
+            evaluate_project(ctx)
+    else:
+        evaluate_project(load_profile(args.project_code or "protect"))

@@ -17,7 +17,7 @@ function generateTokens(user, projectId = null) {
   const payload = {
     user_id: user.id,
     username: user.username,
-    role: user.role === "super_admin" ? "super_admin" : "user",
+    role: user.role,
     project_id: projectId || null,
   };
 
@@ -30,7 +30,7 @@ function generateTokens(user, projectId = null) {
     access_token,
     refresh_token,
     token_type: "bearer",
-    role: user.role === "super_admin" ? "super_admin" : "user",
+    role: user.role,
     project_id: projectId || null,
     expires_in_seconds: 120,
     expires_in_minutes: 2,
@@ -101,7 +101,7 @@ router.post("/signup", limitSignup, async (req, res) => {
     if (typeof username !== "string" || !/^[a-zA-Z0-9_.-]{3,40}$/.test(username.trim())) return res.status(400).json({detail:"Username must contain 3–40 letters, numbers, dots, underscores or hyphens."});
     const clean = email.trim().toLowerCase();
     if (clean === (process.env.DEFAULT_ADMIN_EMAIL || "").trim().toLowerCase()) return res.status(409).json({detail:"Account already exists."});
-    const user = await User.create({id:await getNextSequence("user"), username:username.trim().toLowerCase(), email:clean, password_hash:await bcrypt.hash(password,12), role:"user", project_id:null});
+    const user = await User.create({id:await getNextSequence("user"), username:username.trim().toLowerCase(), email:clean, password_hash:await bcrypt.hash(password,12), role:"client", project_id:null});
     return res.status(201).json(generateTokens(user,null));
   } catch (err) { return res.status(err.code === 11000 ? 409 : 500).json({detail:err.code === 11000 ? "Account already exists." : "Registration failed."}); }
 });
@@ -162,9 +162,6 @@ router.post("/refresh", async (req, res) => {
       return res.status(401).json({ detail: "Invalid or expired refresh token" });
     }
 
-    if (User.db.readyState !== 1) {
-      return res.status(503).json({ detail: "Session service temporarily unavailable" });
-    }
     const user = await User.findOne({ id: decoded.user_id, is_active: true });
     if (!user) {
       return res.status(401).json({ detail: "User account is no longer active" });
@@ -217,7 +214,7 @@ router.get("/system-overview", requireAdmin, async (req,res) => {
     const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
     const [users,projects,counts] = await Promise.all([
       User.find({}).select(profileFields).sort({id:1}).skip((page-1)*200).limit(200).lean(),
-      Project.find({}).select("id name project_code description is_active approval_status owner_user_id created_by created_at -_id").sort({id:1}).lean(),
+      Project.find({}).select("id name project_code description is_active owner_user_id created_by created_at -_id").sort({id:1}).lean(),
       Promise.all([User.countDocuments(),User.countDocuments({is_active:true}),Project.countDocuments(),require("../models/Endpoint").countDocuments(),require("../models/Intent").countDocuments(),require("../models/ProjectKnowledge").countDocuments(),require("../models/Conversation").countDocuments()])
     ]);
     const [admins,clients,usage]=await Promise.all([User.countDocuments({role:'admin'}),User.countDocuments({role:{$in:['client','user']}}),require('../models/ChatMessage').aggregate([{$group:{_id:'$project_id',messages:{$sum:1},questions:{$sum:{$cond:[{$eq:['$role','user']},1,0]}},last_activity:{$max:'$created_at'}}}])]);
@@ -242,36 +239,13 @@ router.get("/system-overview", requireAdmin, async (req,res) => {
 router.patch('/projects/:id/owner',requireAdmin,async(req,res)=>{
  try {const id=Number(req.params.id),owner=Number(req.body.owner_user_id); if(!Number.isSafeInteger(id)||!Number.isSafeInteger(owner)||owner<1||!await User.exists({id:owner,is_active:true,role:{$in:['admin','client','user']}}))return res.status(400).json({detail:'Active workspace user required'}); const p=await require('../models/Project').findOneAndUpdate({id},{$set:{owner_user_id:owner}},{new:true}).select('id owner_user_id');if(!p)return res.status(404).json({detail:'Project not found'});res.json(p);}catch(e){res.status(500).json({detail:'Could not update owner'});}
 });
-router.get("/pending-project-approvals", requireAdmin, async (req,res)=>{
-  try {
-    const count=await require("../models/Project").countDocuments({approval_status:"pending"});
-    res.set("Cache-Control","no-store").json({count});
-  } catch {
-    res.status(503).json({detail:"Approval notifications unavailable"});
-  }
-});
-router.patch("/projects/:id/approve", requireAdmin, async (req,res)=>{
-  const id=Number(req.params.id);
-  if (!Number.isSafeInteger(id)||id<1) return res.status(400).json({detail:"Invalid project ID"});
-  try {
-    const project=await require("../models/Project").findOneAndUpdate(
-      {id,approval_status:"pending",analysis_status:{$nin:["analyzing","failed"]}},
-      {$set:{approval_status:"approved",is_active:true,updated_at:new Date()}},
-      {new:true}
-    ).select("id name project_code approval_status is_active -_id");
-    if (!project) return res.status(409).json({detail:"Project is already approved or its analysis has not completed successfully."});
-    res.json(project);
-  } catch {
-    res.status(500).json({detail:"Could not approve project"});
-  }
-});
 // Only Super Admin can assign administrative privileges or an application.
 router.patch("/users/:id/access", requireAdmin, async (req,res)=>{
   try {
-    const id=Number(req.params.id), {project_id}=req.body || {};
-    if (!Number.isSafeInteger(id)||id<1||!(project_id===null||Number.isSafeInteger(project_id)&&project_id>0)) return res.status(400).json({detail:"Invalid access settings"});
+    const id=Number(req.params.id), {role,project_id}=req.body || {};
+    if (!Number.isSafeInteger(id)||id<1||!["admin","client"].includes(role)||!(project_id===null||Number.isSafeInteger(project_id)&&project_id>0)) return res.status(400).json({detail:"Invalid access settings"});
     if(project_id!==null&&!await require("../models/Project").exists({id:project_id,is_active:true})) return res.status(400).json({detail:"Select an active project"});
-    const user=await User.findOneAndUpdate({id,role:{$in:["admin","client","user"]}},{$set:{role:"user",project_id}},{new:true}).select(profileFields);
+    const user=await User.findOneAndUpdate({id,role:{$in:["admin","client","user"]}},{$set:{role,project_id}},{new:true}).select(profileFields);
     if(!user) return res.status(404).json({detail:"Editable account not found"});
     res.json(user);
   } catch {res.status(500).json({detail:"Could not update user access"});}
@@ -295,10 +269,11 @@ router.delete("/users/:id", requireAdmin, async (req,res)=>{
 // Global diagnostics and message history are restricted to Super Admin.
 router.get('/ai-diagnostics', requireAdmin, async (req,res)=>{
  const axios=require('axios');
- const probe=async(url)=>{try{return (await axios.get(url,{timeout:3000,proxy:false})).data;}catch{return null;}};
+ const { PYTHON_NLP_URL, localRequest } = require('../services/nlpService');
+ const probe=async(url)=>{try{return (await axios.get(url,{...localRequest,timeout:3000})).data;}catch{return null;}};
  try {
- const [nlp,llm,knowledge]=await Promise.all([probe((process.env.PYTHON_NLP_URL||'http://127.0.0.1:8001')+'/health'),probe('http://127.0.0.1:8002/health'),require('../models/ProjectKnowledge').countDocuments({})]);
- res.json({provider:'local',nlp:nlp?.status==='ok',nltk:nlp?.nltk_version||null,rag:{method:'Keyword passage retrieval',knowledge_items:knowledge},llm:{reachable:!!llm,ready:llm?.ready===true,model:llm?.model||null,transformers:llm?.transformers||null,torch:llm?.torch||null,device:llm?.device||null}});
+ const [nlp,llm,knowledge]=await Promise.all([probe(PYTHON_NLP_URL+'/health'),probe('http://127.0.0.1:8002/health'),require('../models/ProjectKnowledge').countDocuments({})]);
+ res.json({provider:'local',nlp:nlp?.status==='ok',nltk:nlp?.nltk_version||null,rag:{method:'BM25 passage ranking',knowledge_items:knowledge},llm:{reachable:!!llm,ready:llm?.ready===true,model:llm?.model||null,transformers:llm?.transformers||null,torch:llm?.torch||null,device:llm?.device||null}});
  }catch{res.status(500).json({detail:'Diagnostics unavailable'});}
 });
 router.get("/global-chat-history/projects", requireAdmin, async (req,res)=>{
@@ -309,29 +284,9 @@ router.get("/global-chat-history/projects", requireAdmin, async (req,res)=>{
     res.status(500).json({detail:"Project filters unavailable"});
   }
 });
-router.get("/my-chat-history/projects", authenticateToken, async (req,res)=>{
-  if (!Number.isSafeInteger(req.user.user_id) || req.user.user_id < 1) return res.status(403).json({detail:"User account required"});
-  try {
-    const projects=await require("../models/ChatMessage").aggregate([
-      {$match:{user_id:req.user.user_id}},
-      {$sort:{created_at:-1}},
-      {$group:{_id:"$project_id",name:{$first:"$project_name"}}},
-      {$sort:{name:1}},
-      {$project:{_id:0,id:"$_id",name:1}},
-    ]);
-    res.set("Cache-Control","no-store").json(projects);
-  } catch {
-    res.status(500).json({detail:"Project filters unavailable"});
-  }
-});
-
-router.get("/my-chat-history", authenticateToken, (req,res)=>{
-  if (!Number.isSafeInteger(req.user.user_id) || req.user.user_id < 1) return res.status(403).json({detail:"User account required"});
-  return sendChatHistory(req,res,{user_id:req.user.user_id});
-});
-router.get("/global-chat-history", requireAdmin, (req,res)=>sendChatHistory(req,res,{}));
-async function sendChatHistory(req,res,filter){
+router.get("/global-chat-history", requireAdmin, async (req,res)=>{
   const page=Math.max(1, Math.min(10000, parseInt(req.query.page,10)||1));
+  const filter={};
   if(req.query.projectId!==undefined){
     const id=Number(req.query.projectId);
     if(!Number.isSafeInteger(id)||id<1) return res.status(400).json({detail:"Invalid project ID"});
@@ -355,9 +310,9 @@ async function sendChatHistory(req,res,filter){
       Message.find(filter).select("id user_id project_id project_name role content created_at status -_id")
         .sort({created_at:-1,_id:-1}).skip((page-1)*50).limit(50).lean()
     ]);
-    res.set("Cache-Control","no-store").json({page,total,messages});
+    res.json({page,total,messages});
   } catch {
     res.status(500).json({detail:"History unavailable"});
   }
-}
+});
 module.exports = { router, ensureSuperAdmin };

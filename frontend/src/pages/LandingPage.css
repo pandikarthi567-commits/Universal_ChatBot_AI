@@ -25,6 +25,35 @@
   padding: .8rem 1.15rem; transition: translate .22s, background .22s;
 }
 .project-signin { background: var(--ink); color: #fff; white-space: nowrap; }
+.project-account { position: relative; z-index: 5; }
+.project-profile-trigger {
+  color: var(--ink); background: linear-gradient(135deg, var(--powder), var(--lavender));
+  border: 1px solid #ffffffb3; box-shadow: 0 4px 12px #18264514;
+}
+.project-profile-trigger svg { transition: transform .2s ease; }
+.project-profile-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
+.project-account-actions {
+  position: absolute; inset-block-start: calc(100% + .55rem); inset-inline-end: 0;
+  display: grid; min-width: 9rem; padding: .3rem; transform-origin: top right;
+  background: radial-gradient(ellipse at top right, var(--powder), transparent 76%), var(--lavender);
+  border: 1px solid #ffffffb3; border-radius: .85rem;
+  box-shadow: 0 10px 26px #18264524;
+}
+.project-account-actions button {
+  text-align: start; padding: .6rem .75rem; border-radius: .55rem; font-size: .875rem; font-weight: 650;
+  transition: background-color .18s ease;
+}
+.project-account-actions button:hover, .project-account-actions button:focus-visible { background: var(--powder); }
+.project-account-actions button:last-child:hover, .project-account-actions button:last-child:focus-visible {
+  background: var(--peach);
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-profile-trigger, .project-profile-trigger svg, .project-account-actions button { transition: none; }
+  .project-profile-trigger:hover { translate: none; }
+}
+@media (max-width: 640px) {
+  .project-account-actions { inset-inline-start: 0; inset-inline-end: auto; transform-origin: top left; }
+}
 .project-explore { background: var(--peach); }
 .project-signin:hover, .project-explore:hover { translate: 0 -3px; }
 .project-hero {

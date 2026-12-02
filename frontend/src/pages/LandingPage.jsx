@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
-import { ArrowDown, ArrowRight, ArrowUp, Boxes, Braces, Database, FileText, LockKeyhole, MessageCircle, Pause, Play, Sparkles } from "lucide-react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion, useScroll, useSpring, useTransform } from "framer-motion";
+import { ArrowDown, ArrowRight, ArrowUp, Boxes, Braces, ChevronDown, Database, FileText, LockKeyhole, MessageCircle, Pause, Play, Sparkles } from "lucide-react";
 import "./LandingPage.css";
 import LandingCard from "../components/reactbits/LandingCard";
 import PlatformOverview from "./PlatformOverview";
@@ -121,7 +121,7 @@ function WorkflowDemo({ reduced }) {
   );
 }
 
-function ProjectFooter({ onSignIn, reduced }) {
+function ProjectFooter({ onSignIn, onDashboard, reduced }) {
   return (
     <footer className="project-footer">
       <LandingCard className="project-footer-content"
@@ -136,7 +136,9 @@ function ProjectFooter({ onSignIn, reduced }) {
           <a href="#how-it-works">How it works</a>
           <a href="#project-top">Back to top <ArrowUp size={14} aria-hidden="true" /></a>
         </nav>
-        <button type="button" className="project-signin" onClick={onSignIn}>Sign in <ArrowRight size={16} /></button>
+        {!onDashboard && <button type="button" className="project-signin" onClick={onSignIn}>
+          Sign in <ArrowRight size={16} aria-hidden="true" />
+        </button>}
       </LandingCard>
     </footer>
   );
@@ -159,7 +161,66 @@ function SourceTile({ source, index, active, progress, reduced }) {
   );
 }
 
-export default function LandingPage({ onSignIn }) {
+function ProfileActions({ actions, reduced, onSelect }) {
+  const isPresent = useIsPresent();
+  return (
+    <motion.div id="landing-account-actions" className="project-account-actions" aria-hidden={!isPresent}
+      initial={reduced ? false : { opacity: 0, y: -8, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={reduced ? undefined : { opacity: 0, y: -5, scale: 0.98 }}
+      transition={{ duration: reduced ? 0 : 0.2 }}>
+      {actions.map(([label, action], index) => (
+        <motion.button key={label} type="button" disabled={!isPresent}
+          initial={reduced ? false : { opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: reduced ? 0 : 0.16, delay: reduced ? 0 : index * 0.045 }}
+          onClick={() => onSelect(action)}>{label}</motion.button>
+      ))}
+    </motion.div>
+  );
+}
+
+function AccountDropdown({ onDashboard, onProfile, onLogout, reduced }) {
+  const [open, setOpen] = useState(false);
+  const dropdown = useRef(null);
+  const trigger = useRef(null);
+  const actions = [["Profile", onProfile], ["Dashboard", onDashboard], ["Logout", onLogout]];
+
+  useEffect(() => {
+    if (!open) return;
+    function dismissOutside(event) {
+      if (!dropdown.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
+  }, [open]);
+
+  return (
+    <div className="project-account" ref={dropdown}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={event => {
+        if (open && event.key === "Escape") {
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}>
+      <button ref={trigger} type="button" className="project-signin project-profile-trigger" aria-expanded={open}
+        aria-controls={open ? "landing-account-actions" : undefined} onClick={() => setOpen(value => !value)}>
+        Profile <ChevronDown size={16} aria-hidden="true" />
+      </button>
+      <AnimatePresence>
+        {open && <ProfileActions actions={actions} reduced={reduced} onSelect={action => {
+          trigger.current?.focus();
+          setOpen(false);
+          action();
+        }} />}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export default function LandingPage({ onSignIn, onDashboard, onProfile, onLogout, entryStatus }) {
   const [activeId, setActiveId] = useState(sources[0].id);
   const active = sources.find(source => source.id === activeId);
   const reduced = useReducedMotion();
@@ -176,9 +237,14 @@ export default function LandingPage({ onSignIn }) {
           <a className="project-nav-link" href="#how-it-works">How it works</a>
           <a className="project-nav-link" href="#platform-architecture">Architecture</a>
           <a className="project-nav-link" href="#next-steps">Next steps</a>
-          <button className="project-signin" type="button" onClick={onSignIn}>Sign in <ArrowRight size={16} /></button>
+          {onDashboard ? (
+            <AccountDropdown onDashboard={onDashboard} onProfile={onProfile} onLogout={onLogout} reduced={reduced} />
+          ) : (
+            <button className="project-signin" type="button" onClick={onSignIn}>Sign in <ArrowRight size={16} aria-hidden="true" /></button>
+          )}
         </nav>
       </header>
+      {entryStatus && <p role="status" className="mx-auto max-w-screen-xl px-6 text-right text-sm">{entryStatus}</p>}
 
       <main>
         <section ref={hero} className="project-hero">
@@ -224,7 +290,7 @@ export default function LandingPage({ onSignIn }) {
         <WorkflowDemo reduced={reduced} />
         <PlatformOverview />
       </main>
-      <ProjectFooter onSignIn={onSignIn} reduced={reduced} />
+      <ProjectFooter onSignIn={onSignIn} onDashboard={onDashboard} reduced={reduced} />
     </div>
   );
 }

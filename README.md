@@ -1,4 +1,4 @@
-> For the current registration and chat workflow, see [Universal ChatBot AI setup](UNIVERSAL_SETUP.md).
+> Start with the [full project documentation and workflow](PROJECT_DOCUMENTATION.md) for the current implementation. The sections below include earlier architecture and integration notes.
 
 # Universal Project-Aware AI Chatbot Platform
 

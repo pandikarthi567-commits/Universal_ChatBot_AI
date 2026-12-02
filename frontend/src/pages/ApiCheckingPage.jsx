@@ -14,7 +14,7 @@ const prompts = [
 ];
 const sourceNames = {
   database: "Database", application_api: "Application API", project_context: "Project knowledge",
-  general_ai: "General AI", web: "Web", database_empty: "Database · no matching records",
+  general_ai: "Local model · general knowledge", database_empty: "Database · no matching records",
   database_error: "Database unavailable",
 };
 
@@ -32,7 +32,7 @@ function newSessionId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export default function ApiCheckingPage({ initialProjectId, onOpenHistory }) {
+export default function ApiCheckingPage({ initialProjectId }) {
   const [projectId, setProjectId] = useState(initialProjectId ? String(initialProjectId) : "");
   const [projects, setProjects] = useState([]);
   const [question, setQuestion] = useState("");
@@ -171,7 +171,6 @@ export default function ApiCheckingPage({ initialProjectId, onOpenHistory }) {
               </button>)}
             </div>
             {quickPanel==="history" && <div className="mt-3 rounded-xl border border-indigo-300/30 p-3 text-sm">
-              <button type="button" disabled={pending} className="studio-secondary mb-3" onClick={onOpenHistory}>Open saved conversations</button>
               <h3 className="mb-1 font-bold">Current conversation</h3>
               {messages.length ? <ol className="grid max-h-48 gap-2 overflow-auto">{messages.map(({id,text})=><li key={id}><button type="button" className="line-clamp-2 text-left underline decoration-indigo-300 underline-offset-2" onClick={()=>document.getElementById(`chat-message-${id}`)?.scrollIntoView({block:"nearest"})}>{text}</button></li>)}</ol> : <p className="text-steel-400">No messages in this conversation yet.</p>}
             </div>}
@@ -217,9 +216,9 @@ export default function ApiCheckingPage({ initialProjectId, onOpenHistory }) {
                   <span className="rounded-full bg-teal-50 p-2 text-teal-800"><Bot size={16} /></span>
                   <div className="min-w-0 rounded-2xl rounded-tl-sm border border-charcoal-750 bg-charcoal-950 px-4 py-3 text-sm">
                     <p className="whitespace-pre-wrap break-words">{response.data?.answer || "The API returned no answer."}</p>
-                    <p className="mt-2 text-xs font-semibold text-steel-400">
-                      {[sourceNames[response.data?.source], response.data?.provider !== "local" ? response.data?.provider : null].filter(Boolean).join(" · ")}
-                    </p>
+                    {sourceNames[response.data?.source] && <p className="mt-2 text-xs font-semibold text-steel-400">
+                      {sourceNames[response.data.source]}
+                    </p>}
                     {response.data?.answer && <label className="mt-3 flex flex-wrap items-center gap-2 text-xs font-semibold">
                       <Download size={14} aria-hidden="true"/> Export answer
                       <select className="rounded-lg border border-indigo-300/60 bg-charcoal-900 px-2 py-1 text-xs" value="" onChange={event=>{

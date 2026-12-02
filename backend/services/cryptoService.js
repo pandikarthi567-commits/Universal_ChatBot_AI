@@ -41,13 +41,7 @@ function decrypt(cipherText) {
  */
 function maskDatabaseUri(uri) {
   if (!uri || typeof uri !== "string") return null;
-  const parts=uri.match(/^([a-z][a-z0-9+.-]*):\/\/([^/?#]+)(\/[^?#]*)?/i);
-  if (!parts) return "•••••• (connection configured)";
-  const [,protocol,authority,path=""]=parts;
-  const host=authority.slice(authority.lastIndexOf("@")+1);
-  if (!/^[a-z0-9.,:\[\]-]+$/i.test(host)) return "•••••• (connection configured)";
-  const safePath=/^\/[a-z0-9_.-]+$/i.test(path) ? path : "";
-  return `${protocol}://${authority.includes("@")?"******@":""}${host}${safePath}`;
+  return uri.replace(/(:\/\/[^:]+:)([^@]+)(@)/, "$1******$3");
 }
 
 module.exports = {

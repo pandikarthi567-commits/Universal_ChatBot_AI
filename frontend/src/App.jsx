@@ -1,49 +1,39 @@
-import { listProjects } from "./api/projectsApi";
-import DatabaseDetails from "./pages/DatabaseDetails";
 import WorkspaceShell from "./components/SuperAdminShell";
 import Conversations from "./pages/Conversations";
 import SystemIntelligence from "./pages/SystemIntelligence";
 import AccountWorkspace from "./pages/AccountWorkspace";
-import LaunchSplash from "./components/LaunchSplash";
+import LaunchSplash, { LAUNCH_DURATION_MS } from "./components/LaunchSplash";
 import RequestLoader from "./components/RequestLoader";
 import LandingPage from "./pages/LandingPage";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { apiRequest, getStoredToken, refreshSession } from "./api/httpClient";
 import { AnimatePresence, MotionConfig, useReducedMotion } from "framer-motion";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import AdminDashboardPage from "./pages/AdminDashboardPage";
 import ApiCheckingPage from "./pages/ApiCheckingPage";
 import AuthPage from "./pages/AuthPage";
 
+const WORKSPACE_IDLE_MS = 30 * 60 * 1000;
+
 function StudioShell() {
-  const { isAuthenticated, auth } = useAuth();
+  const { isAuthenticated, auth, logout } = useAuth();
   const reduced = useReducedMotion();
   const [launching, setLaunching] = useState(true);
   const [showSignIn, setShowSignIn] = useState(false);
-  const [initialRegister,setInitialRegister]=useState(false);
+  const [initialRegister, setInitialRegister] = useState(false);
+  const [workspaceRequested, setWorkspaceRequested] = useState(false);
+  const [entryStatus, setEntryStatus] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
+  const entryRequest = useRef(null);
+  const showWorkspace = isAuthenticated && workspaceRequested;
   useEffect(() => {
     // The startup reveal is independent of API availability.
-    const timer = window.setTimeout(() => setLaunching(false), 1400);
+    const timer = window.setTimeout(() => setLaunching(false), reduced ? 200 : LAUNCH_DURATION_MS);
     return () => window.clearTimeout(timer);
   }, [reduced]);
   const [activeView, setActiveView] = useState(auth?.role === "super_admin" ? "users" : "projects");
   const [sectionSearch, setSectionSearch] = useState("");
-  const [hasDatabaseProjects, setHasDatabaseProjects] = useState(false);
   const [checkerProjectId, setCheckerProjectId] = useState(null);
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    setActiveView(auth?.role === "super_admin" ? "users" : "projects");
-  }, [isAuthenticated, auth?.role]);
-
-  useEffect(() => {
-    setHasDatabaseProjects(false);
-    if (!isAuthenticated || auth?.role === "super_admin") return;
-    let active = true;
-    listProjects().then(({ data }) => {
-      if (active) setHasDatabaseProjects(data.some(project => project.db_access_enabled));
-    }).catch(() => {});
-    return () => { active = false; };
-  }, [isAuthenticated, auth?.role, auth?.username]);
 
   function navigate(view) {
     setActiveView(view);
@@ -51,25 +41,131 @@ function StudioShell() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
-  const isLanding = !isAuthenticated && !showSignIn;
+  useEffect(() => {
+    if (!showWorkspace) return;
+    let lastActive = Date.now();
+    let timer;
+    function checkIdle() {
+      window.clearTimeout(timer);
+      const remaining = WORKSPACE_IDLE_MS - (Date.now() - lastActive);
+      if (remaining <= 0) {
+        setWorkspaceRequested(false);
+        setShowSignIn(false);
+        setCheckerProjectId(null);
+      } else {
+        timer = window.setTimeout(checkIdle, remaining);
+      }
+    }
+    function recordActivity() {
+      if (Date.now() - lastActive < WORKSPACE_IDLE_MS) lastActive = Date.now();
+      checkIdle();
+    }
+    const events = ["pointerdown", "keydown", "wheel", "touchstart"];
+    events.forEach(event => window.addEventListener(event, recordActivity, { passive: true }));
+    document.addEventListener("visibilitychange", checkIdle);
+    window.addEventListener("pageshow", checkIdle);
+    checkIdle();
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach(event => window.removeEventListener(event, recordActivity));
+      document.removeEventListener("visibilitychange", checkIdle);
+      window.removeEventListener("pageshow", checkIdle);
+    };
+  }, [showWorkspace]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setWorkspaceRequested(false);
+      setCheckerProjectId(null);
+    }
+  }, [isAuthenticated]);
+
+  function openAuth(register) {
+    setInitialRegister(register);
+    setShowSignIn(true);
+    setEntryStatus("");
+    setAuthNotice("");
+  }
+
+  function openWorkspace(view) {
+    navigate(view);
+    setWorkspaceRequested(true);
+  }
+
+  function enterDashboard(session) {
+    setShowSignIn(false);
+    openWorkspace(session.role === "super_admin" ? "users" : "projects");
+  }
+
+  function goHome() {
+    entryRequest.current?.abort();
+    entryRequest.current = null;
+    setWorkspaceRequested(false);
+    setShowSignIn(false);
+    setCheckerProjectId(null);
+    setEntryStatus("");
+    setAuthNotice("");
+  }
+
+  function signOut() {
+    goHome();
+    logout();
+  }
+
+  async function resumeWorkspace(view) {
+    if (entryRequest.current) return;
+    const request = new AbortController();
+    entryRequest.current = request;
+    setEntryStatus("Checking your session…");
+    try {
+      const { data } = await apiRequest("/api/auth/me", { signal: request.signal, silent: true });
+      if (request.signal.aborted || !getStoredToken()) return;
+      if (data.role !== auth.role && !await refreshSession()) return;
+      if (request.signal.aborted || !getStoredToken()) return;
+      setEntryStatus("");
+      openWorkspace(view === "profile" ? view : data.role === "super_admin" ? "users" : "projects");
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if ([401, 403, 404].includes(error.status)) {
+        logout();
+        openAuth(false);
+        setAuthNotice("Your session ended. Please sign in again.");
+      } else {
+        setEntryStatus("Could not check your session. Try again.");
+      }
+    } finally {
+      if (entryRequest.current === request) entryRequest.current = null;
+    }
+  }
+
+  const isLanding = !showWorkspace && !showSignIn;
 
   useEffect(() => {
     if (!launching) window.scrollTo({ top: 0, behavior: "instant" });
   }, [isLanding, launching]);
 
   return (
-    <div className={`relative isolate min-h-screen ${isAuthenticated ? "premium-workspace" : ""}`}>
+    <div className={`relative isolate min-h-screen ${showWorkspace ? "premium-workspace" : ""}`}>
       {!launching && <RequestLoader />}
       <AnimatePresence mode="wait">
-        {launching ? <LaunchSplash key="launch" /> : null}
+        {launching ? <LaunchSplash key="launch" reducedMotion={reduced} /> : null}
       </AnimatePresence>
-      {launching ? null : !isAuthenticated ? (
-        showSignIn ? (
-          <AuthPage initialRegister={initialRegister} onBack={() => setShowSignIn(false)} />
+      {launching ? null : !showWorkspace ? (
+        showSignIn && !isAuthenticated ? (
+          <AuthPage initialRegister={initialRegister} sessionNotice={authNotice} onAuthenticated={enterDashboard} onBack={() => {
+            setShowSignIn(false);
+            setWorkspaceRequested(false);
+          }} />
         ) :
-          <LandingPage onSignIn={() => {setInitialRegister(false);setShowSignIn(true);}} />
+          <LandingPage
+            onSignIn={() => openAuth(false)}
+            onDashboard={isAuthenticated ? () => resumeWorkspace("dashboard") : undefined}
+            onProfile={isAuthenticated ? () => resumeWorkspace("profile") : undefined}
+            onLogout={isAuthenticated ? signOut : undefined}
+            entryStatus={entryStatus}
+          />
       ) : (
-        <WorkspaceShell activeView={activeView} onChangeView={navigate} onSectionSearch={setSectionSearch} hasDatabaseProjects={hasDatabaseProjects}>
+        <WorkspaceShell activeView={activeView} onChangeView={navigate} onSectionSearch={setSectionSearch} onHome={goHome} onLogout={signOut}>
           <div key={activeView} className={auth?.role === "super_admin" && activeView === "users" ? "control-view control-view-dashboard" : "control-view"}>
               {auth?.role === "super_admin" ? (
                 activeView === "intelligence"
@@ -77,17 +173,13 @@ function StudioShell() {
                   : activeView === "models" ? <SystemIntelligence query={sectionSearch} />
                   : <AccountWorkspace view={activeView} onNavigate={navigate} />
               ) : activeView === "projects" ? (
-                <AdminDashboardPage onDatabaseAvailabilityChange={setHasDatabaseProjects} onOpenChecker={projectId => {
+                <AdminDashboardPage onOpenChecker={projectId => {
                   setCheckerProjectId(projectId);
                   navigate("checker");
                 }} />
-              ) : activeView === "intelligence" ? (
-                <Conversations query={sectionSearch} personal />
-              ) : activeView === "database" ? (
-                <DatabaseDetails onOpenApplications={()=>navigate("projects")} />
               ) : activeView === "profile" ? (
                 <AccountWorkspace view="profile" />
-              ) : <ApiCheckingPage initialProjectId={checkerProjectId} onOpenHistory={()=>navigate("intelligence")} />}
+              ) : <ApiCheckingPage initialProjectId={checkerProjectId} />}
           </div>
         </WorkspaceShell>
       )}

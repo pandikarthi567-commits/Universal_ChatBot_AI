@@ -1,4 +1,3 @@
-import DeleteConfirmation from "../components/DeleteConfirmation";
 import AnalysisAccuracy from "../components/AnalysisAccuracy";
 import {CommandHero} from "../components/CommandDashboard";
 import LandingCard from "../components/reactbits/LandingCard";
@@ -83,7 +82,7 @@ import SplitText from "../components/reactbits/SplitText";
 import SpotlightCard from "../components/reactbits/SpotlightCard";
 import { useAuth } from "../context/AuthContext";
 
-export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabilityChange }) {
+export default function AdminDashboardPage({ onOpenChecker }) {
   const { auth } = useAuth();
   const reducedMotion = useReducedMotion();
   const [projects, setProjects] = useState([]);
@@ -97,7 +96,6 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [connResult, setConnResult] = useState(null);
   const [deletingProject, setDeletingProject] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState(null);
   const [testingConn, setTestingConn] = useState(false);
   const [bannerError, setBannerError] = useState("");
   const [showBearer, setShowBearer] = useState(false);
@@ -141,7 +139,6 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
       const res = await listProjects();
       const rows = res.data || [];
       setProjects(rows);
-      onDatabaseAvailabilityChange?.(rows.some(project => project.db_access_enabled));
       const nextId = keepId && rows.some((p) => p.id === keepId) ? keepId : rows[0]?.id ?? null;
       setSelectedId(nextId);
     } catch (err) {
@@ -149,7 +146,7 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
     } finally {
       setLoadingList(false);
     }
-  }, [onDatabaseAvailabilityChange]);
+  }, []);
 
   const detailRequest = useRef(0);
   const loadDetail = useCallback(async (projectId) => {
@@ -199,7 +196,9 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
     catch(err) { setBannerError(err.message || "Could not assign user."); }
   };
   const handleDeleteProject = async () => {
-    const target = deleteTarget;
+    if (!detail || deletingProject || loadingDetail || detail.id !== selectedId) return;
+    const target = detail;
+    if (!window.confirm(`Delete "${target.name}" (${target.project_code})? This removes its chatbot configuration, endpoints, intents, knowledge and saved integration credentials, and unassigns its users. The external application/database and chat history are not deleted. Continue?`)) return;
     setDeletingProject(true);
     setBannerError("");
     try {
@@ -210,6 +209,8 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
       setSelectedId(null);
       setProjects(previous => previous.filter(p => p.id !== target.id));
       await loadProjects();
+    } catch (err) {
+      setBannerError(err.message || "Could not delete application.");
     } finally { setDeletingProject(false); }
   };
 
@@ -308,7 +309,7 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
   const activeCount = projects.filter(project => project.is_active).length;
   const inactiveCount = projects.length - activeCount;
   const filteredProjects = projects.filter(project =>
-    (statusFilter === "all" || statusFilter === (project.approval_status==="pending"?"pending":project.is_active?"active":"inactive")) &&
+    (statusFilter === "all" || Boolean(project.is_active) === (statusFilter === "active")) &&
     [project.name, project.project_code].some(value => value?.toLowerCase().includes(query))
   );
 
@@ -385,7 +386,7 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
             <label className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-indigo-300/60 bg-charcoal-900 px-3 lg:min-w-64">
               <Search size={16} aria-hidden="true"/><input type="search" aria-label="Filter registered applications" placeholder="Filter registered applications…" value={search} onChange={event=>setSearch(event.target.value)} className="w-full min-w-0 bg-transparent text-sm"/>
             </label>
-            <select aria-label="Filter by application status" value={statusFilter} onChange={event=>setStatusFilter(event.target.value)} className="min-h-10 rounded-xl border border-indigo-300/60 bg-charcoal-900 px-2 text-sm"><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="pending">Pending approval</option></select>
+            <select aria-label="Filter by application status" value={statusFilter} onChange={event=>setStatusFilter(event.target.value)} className="min-h-10 rounded-xl border border-indigo-300/60 bg-charcoal-900 px-2 text-sm"><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
             <button type="button" onClick={openRegistration} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-700 px-3 text-sm font-bold text-white"><Plus size={17}/> Add Application</button>
           </div>
         </header>
@@ -404,7 +405,7 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
                     <div><span className="block break-words font-bold">{project.name}</span><span className="text-xs font-medium text-steel-400">{project.project_code}</span></div>
                   </div></th>
                   <td className="px-3 py-2"><span className="rounded-full bg-indigo-100 px-2 py-1 text-xs font-bold text-indigo-900">{type}</span></td>
-                  <td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-xs font-bold ${project.is_active?"bg-emerald-100 text-emerald-900":"bg-slate-200 text-slate-700"}`}>{project.approval_status==="pending"?"Pending approval":project.is_active?"Active":"Inactive"}</span></td>
+                  <td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-xs font-bold ${project.is_active?"bg-emerald-100 text-emerald-900":"bg-slate-200 text-slate-700"}`}>{project.is_active?"Active":"Inactive"}</span></td>
                   <td className="whitespace-nowrap px-3 py-2">{project.updated_at ? new Date(project.updated_at).toLocaleString() : "—"}</td>
                   <td className="px-3 py-2"><div className="flex gap-1.5">
                     <button type="button" className={rowAction} disabled={!project.is_active || deletingProject} aria-label={`Open chat for ${project.name}`} title="Open Chat Workspace" onClick={()=>onOpenChecker(project.id)}><MessagesSquare size={17}/></button>
@@ -467,13 +468,12 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
                       </MagnetButton>
 
                       <button
-                        disabled={!detail.is_active || detail.approval_status==="pending"}
                         onClick={() => onOpenChecker(detail.id)}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-steel-500/40 bg-steel-500/15 px-3 py-1.5 text-xs font-semibold text-steel-300 hover:bg-steel-500/25 hover:text-ink"
                       >
                         <Terminal className="h-3.5 w-3.5 text-coral-400" /> Open Chat Studio
                       </button>
-                      <button type="button" onClick={()=>setDeleteTarget(detail)} disabled={deletingProject || loadingDetail || detail.id !== selectedId}
+                      <button type="button" onClick={handleDeleteProject} disabled={deletingProject || loadingDetail || detail.id !== selectedId}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60">
                         {deletingProject ? <Loader2 className="h-3.5 w-3.5 animate-spin"/> : <Trash2 className="h-3.5 w-3.5"/>} {deletingProject ? "Deleting…" : "Delete Project"}
                       </button>
@@ -945,16 +945,14 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
       </section>}
 
       {/* Modals */}
-      {analyzerModalOpen && <ProjectAnalyzerModal
+      <ProjectAnalyzerModal
         open={analyzerModalOpen}
         onClose={() => setAnalyzerModalOpen(false)}
-        onProjectCreated={(newProj) => loadProjects(newProj.id)}
-        onOpenProject={(newProj)=>{
-          setSelectedId(newProj.id);
-          setInspectorOpen(true);
+        onProjectCreated={(newProj) => {
+          loadProjects(newProj.id);
           setAnalyzerModalOpen(false);
         }}
-      />}
+      />
 
       <KnowledgeModal
         open={knowledgeModalOpen}
@@ -967,9 +965,6 @@ export default function AdminDashboardPage({ onOpenChecker, onDatabaseAvailabili
         }}
       />
 
-      {deleteTarget && <DeleteConfirmation title="Delete Project" name={deleteTarget.name}
-        description="This permanently removes the chatbot configuration and unassigns its users."
-        onClose={()=>setDeleteTarget(null)} onConfirm={handleDeleteProject}/>}
       <ProjectModal
         open={projectModalOpen}
         initialProject={editingProject}

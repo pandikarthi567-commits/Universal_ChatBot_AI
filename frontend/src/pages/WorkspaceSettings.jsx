@@ -1,4 +1,3 @@
-import DeleteConfirmation from "../components/DeleteConfirmation";
 import { useState } from "react";
 import { CalendarDays, Crown, Layers, Mail, Phone, FileText, Save, Search, ShieldCheck, SlidersHorizontal, Trash2, UserRound, UsersRound } from "lucide-react";
 import ThemeToggle from "../components/ThemeToggle";
@@ -14,7 +13,7 @@ const control = "min-h-10 rounded-xl border border-indigo-300/50 bg-charcoal-900
 const surface = "min-w-0 rounded-[1.35rem] border border-white/70 bg-charcoal-900/75 shadow-[0_8px_24px_rgba(57,64,155,0.13)]";
 
 function roleLabel(role) {
-  return {super_admin:"Super Admin",admin:"User",client:"User",user:"User"}[role] || "—";
+  return {super_admin:"Super Admin",admin:"Admin",client:"User",user:"User"}[role] || "—";
 }
 
 function createdLabel(date) {
@@ -151,13 +150,13 @@ function UserManagement({overview,page,onPageChange,onSaveAccess,onDeleteUser}) 
   const term=query.trim().toLowerCase();
   const users=overview.users.filter(user=>
     (!term||`${user.username} ${user.email}`.toLowerCase().includes(term)) &&
-    (!role||(role==="user"?["user","client","admin"].includes(user.role):user.role===role)) &&
+    (!role||(role==="user"?["user","client"].includes(user.role):user.role===role)) &&
     (!status||Boolean(user.is_active)===(status==="active")));
   const pages=Math.max(1,Math.ceil(overview.counts.Users/200));
   return <>
     <div className="mb-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
       <label className="relative min-w-0"><Search size={17} className="pointer-events-none absolute left-3 top-3 text-steel-400" aria-hidden="true"/><input type="search" className={`${control} w-full pl-9`} aria-label="Search users on this page" placeholder="Search users by name or email…" value={query} onChange={event=>setQuery(event.target.value)}/></label>
-      <select className={control} aria-label="Filter by role" value={role} onChange={event=>setRole(event.target.value)}><option value="">All Roles</option><option value="super_admin">Super Admin</option><option value="user">User</option></select>
+      <select className={control} aria-label="Filter by role" value={role} onChange={event=>setRole(event.target.value)}><option value="">All Roles</option><option value="super_admin">Super Admin</option><option value="admin">Admin</option><option value="user">User</option></select>
       <select className={control} aria-label="Filter by status" value={status} onChange={event=>setStatus(event.target.value)}><option value="">All Status</option><option value="active">Active</option><option value="disabled">Disabled</option></select>
     </div>
     <div tabIndex={0} aria-label="User management table" className="overflow-x-auto rounded-xl border border-indigo-300/35 focus-visible:outline focus-visible:outline-indigo-500">
@@ -175,21 +174,24 @@ function UserManagement({overview,page,onPageChange,onSaveAccess,onDeleteUser}) 
 
 function UserRow({user,projects,onSave,onDelete}) {
   const locked=user.role==="super_admin";
+  const [role,setRole]=useState(user.role==="admin"?"admin":"client");
   const [project,setProject]=useState(String(user.project_id??""));
   const [saving,setSaving]=useState(false);
   const [deleting,setDeleting]=useState(false);
-  const [deleteOpen,setDeleteOpen]=useState(false);
+  const [deleteError,setDeleteError]=useState("");
   const busy=saving||deleting;
 
   async function remove() {
+    if(busy || !window.confirm(`Permanently delete "${user.username}"? This account will lose workspace access.`)) return;
+    setDeleteError("");
     setDeleting(true);
-    try { await onDelete(user.id); }
+    try { setDeleteError(await onDelete(user.id) || ""); }
     finally { setDeleting(false); }
   }
 
   async function save() {
     setSaving(true);
-    try { await onSave(user.id,"user",project===""?null:Number(project)); }
+    try { await onSave(user.id,role,project===""?null:Number(project)); }
     finally { setSaving(false); }
   }
 
@@ -198,7 +200,7 @@ function UserRow({user,projects,onSave,onDelete}) {
       <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-violet-200 text-sm font-bold text-violet-800" aria-hidden="true">{(user.username||"?").charAt(0).toUpperCase()}</span>
       <div className="min-w-0"><span className="block font-bold">{user.username}</span><span className="block break-all text-xs font-normal text-steel-400">{user.email}</span><span className="block text-xs font-normal text-steel-400">ID {user.id} · {createdLabel(user.created_at)}</span></div>
     </div></th>
-    <td className="px-3 py-2.5">{locked?<span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-violet-100 px-2 py-1 text-xs font-bold text-violet-900"><Crown size={14}/> Super Admin</span>:<span className="font-semibold">User</span>}</td>
+    <td className="px-3 py-2.5">{locked?<span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-violet-100 px-2 py-1 text-xs font-bold text-violet-900"><Crown size={14}/> Super Admin</span>:<select className={control} aria-label={`Role for ${user.username}`} disabled={busy} value={role} onChange={event=>setRole(event.target.value)}><option value="client">User</option><option value="admin">Admin</option></select>}</td>
     <td className="px-3 py-2.5"><span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-xs font-bold ${user.is_active?"bg-emerald-100 text-emerald-900":"bg-orange-100 text-orange-900"}`}><span className="size-2 rounded-full bg-current" aria-hidden="true"/>{user.is_active?"Active":"Disabled"}</span></td>
     <td className="px-3 py-2.5">{locked?"All applications":<select className={`${control} max-w-44`} aria-label={`Project for ${user.username}`} disabled={busy} value={project} onChange={event=>setProject(event.target.value)}>
       <option value="">Unassigned</option>
@@ -206,10 +208,8 @@ function UserRow({user,projects,onSave,onDelete}) {
       {user.project_id!=null && !projects.some(item=>item.id===user.project_id) && <option value={user.project_id}>Project {user.project_id}</option>}
     </select>}</td>
     <td className="px-3 py-2.5">{locked?<span aria-label="Access is managed by the system">—</span>:<div className="grid justify-items-start gap-1.5"><button type="button" disabled={busy} onClick={save} className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border border-violet-400/60 px-2.5 text-sm font-bold hover:bg-violet-400/10 disabled:opacity-50"><Save size={15} aria-hidden="true"/> {saving?"Saving…":"Save Access"}</button>
-      <button type="button" disabled={busy} onClick={()=>setDeleteOpen(true)} aria-label={`Delete user ${user.username}`} className="inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-300 bg-rose-50 px-2.5 text-xs font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"><Trash2 size={14} aria-hidden="true"/> {deleting?"Deleting…":"Delete User"}</button>
-      {deleteOpen && <DeleteConfirmation title="Delete User" name={user.username}
-        description="This permanently removes the account and its workspace access."
-        onClose={()=>setDeleteOpen(false)} onConfirm={remove}/>}
+      <button type="button" disabled={busy} onClick={remove} aria-label={`Delete user ${user.username}`} className="inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-300 bg-rose-50 px-2.5 text-xs font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50"><Trash2 size={14} aria-hidden="true"/> {deleting?"Deleting…":"Delete User"}</button>
+      {deleteError && <p className="max-w-48 text-xs text-rose-600" role="alert">{deleteError}</p>}
     </div>}</td>
   </tr>;
 }

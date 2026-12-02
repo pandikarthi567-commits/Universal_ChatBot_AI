@@ -6,7 +6,7 @@ const Endpoint = require("../models/Endpoint");
 const Intent = require("../models/Intent");
 const { getNextSequence } = require("../models/Counter");
 
-const PYTHON_NLP_URL = process.env.PYTHON_NLP_URL || "http://127.0.0.1:8001";
+const { PYTHON_NLP_URL, localRequest } = require("./nlpService");
 
 /**
  * Analyzes project code, specification, docs or base URL.
@@ -36,21 +36,21 @@ async function analyzeProject({
       const resp = await axios.post(
         `${PYTHON_NLP_URL}/api/analyzer/analyze-zip`,
         { zip_base64: zipBase64, project_name: project.name },
-        { timeout: 35000 }
+        { ...localRequest, timeout: 35000 }
       );
       analysisData = resp.data.analysis;
     } else if (sourceType === "openapi_spec" && specContent) {
       const resp = await axios.post(
         `${PYTHON_NLP_URL}/api/analyzer/analyze-spec`,
         { spec_content: specContent, format: specFormat },
-        { timeout: 15000 }
+        { ...localRequest, timeout: 15000 }
       );
       analysisData = resp.data.analysis;
     } else if (sourceType === "docs_import" && docsText) {
       const resp = await axios.post(
         `${PYTHON_NLP_URL}/api/analyzer/analyze-docs`,
         { docs_text: docsText, filename: docsFilename },
-        { timeout: 15000 }
+        { ...localRequest, timeout: 15000 }
       );
       analysisData = {
         tech_stack: { language: "Documentation", framework: "Markdown", database_type: "Docs", auth_type: "none" },
@@ -67,7 +67,7 @@ async function analyzeProject({
       const resp = await axios.post(
         `${PYTHON_NLP_URL}/api/analyzer/probe-url`,
         { base_url: baseUrl, health_path: healthPath },
-        { timeout: 15000 }
+        { ...localRequest, timeout: 15000 }
       );
       const probe = resp.data.probe;
       if (probe.discovered_spec) {
@@ -355,6 +355,7 @@ async function syncProjectProfileWithNLP(project) {
     };
 
     await axios.put(`${PYTHON_NLP_URL}/admin/profile/${project.project_code.toUpperCase()}`, profileData, {
+      ...localRequest,
       timeout: 10000,
     });
   } catch (err) {

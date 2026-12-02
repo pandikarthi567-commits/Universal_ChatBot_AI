@@ -1,0 +1,174 @@
+:root {
+  color-scheme: only light;
+  --ink: #182645;
+  --powder: #8db9f0;
+  --lavender: #e9e8f8;
+  --peach: #f5b69e;
+  background: var(--lavender);
+}
+
+html body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 95% 0%, #c8dcf7, transparent 48%), var(--lavender);
+  color: var(--ink);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 79% 64%, #f5b69e66, transparent 40%),
+    radial-gradient(ellipse at 19% 33%, #8db9f05c, transparent 43%);
+  animation: swagger-background 4.5s ease-out both;
+}
+
+#swagger-ui {
+  position: relative;
+  min-height: 100vh;
+  color: var(--ink);
+  background: transparent;
+}
+
+.swagger-ui {
+  background: transparent;
+  font-family: system-ui, sans-serif;
+}
+
+.swagger-ui .wrapper { max-width: 1190px; }
+.swagger-ui .topbar { display: none; }
+.swagger-ui .info {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  margin: clamp(1.25rem, 5vw, 3rem) 0 1rem;
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid #fff;
+  border-radius: 1.35rem;
+  background: radial-gradient(ellipse at 94% 110%, #f5b69e99, transparent 52%),
+    linear-gradient(112deg, #f6f3ff 0%, #d8e6fb 62%, #bdd7f7);
+  box-shadow: 0 14px 36px #18264512;
+  animation: swagger-reveal .3s ease-out both;
+}
+.swagger-ui .info::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -8rem -5rem auto auto;
+  width: 22rem;
+  aspect-ratio: 1;
+  border-radius: 42%;
+  border: 1px solid #315b9152;
+  box-shadow: 0 0 0 1.75rem #8db9f035, 0 0 0 3.5rem #8db9f022;
+  rotate: -18deg;
+  pointer-events: none;
+}
+.swagger-ui .info hgroup.main { margin: 0 0 .75rem; }
+.swagger-ui .info .title { color: var(--ink); font-size: clamp(1.65rem, 4vw, 2.75rem); letter-spacing: -.035em; }
+.swagger-ui .info .title small { background: var(--powder); }
+.swagger-ui .info .title small pre { color: var(--ink); }
+.swagger-ui .info .title small.version-stamp { background: var(--peach); }
+.swagger-ui .info .description p { color: #304d77; font-size: .95rem; }
+.swagger-ui .scheme-container {
+  margin: 0 0 1rem;
+  background: transparent;
+  box-shadow: none;
+}
+.swagger-ui .scheme-container .schemes {
+  gap: .75rem;
+  padding: .75rem 1rem;
+  border: 1px solid #fff;
+  border-radius: 1rem;
+  background: #f9fbff;
+}
+.swagger-ui .btn.authorize { background: var(--powder); color: var(--ink); border-color: transparent; border-radius: .65rem; }
+.swagger-ui .btn.authorize svg { fill: var(--ink); }
+.swagger-ui .scheme-container label,
+.swagger-ui .servers > label,
+.swagger-ui .opblock-tag a,
+.swagger-ui .opblock-tag small { color: var(--ink); }
+.swagger-ui .filter-container input,
+.swagger-ui .scheme-container select {
+  color: var(--ink);
+  border: 1px solid #a7bbdb;
+  border-radius: .65rem;
+  background-color: #fff;
+}
+.swagger-ui .filter-container input { min-height: 2.65rem; }
+.swagger-ui .filter-container input::placeholder { color: #425777; opacity: 1; }
+
+.swagger-ui .opblock-tag {
+  margin-top: .8rem;
+  padding: .8rem 1rem;
+  border: 1px solid #c8d6ee;
+  border-inline-start: .35rem solid var(--powder);
+  border-radius: .8rem;
+  background: #f9fbff;
+  color: var(--ink);
+  transition: background .18s ease, border-color .18s ease;
+}
+.swagger-ui .opblock-tag-section {
+  animation: swagger-reveal .3s ease-out both;
+}
+.swagger-ui .opblock-tag-section:nth-child(2) { animation-delay: .05s; }
+.swagger-ui .opblock-tag-section:nth-child(3) { animation-delay: .1s; }
+.swagger-ui .opblock-tag-section:nth-child(4) { animation-delay: .15s; }
+.swagger-ui .opblock-tag:hover,
+.swagger-ui .opblock-tag-section.is-open .opblock-tag { background: #edf5ff; border-inline-start-color: #315b91; }
+.swagger-ui .opblock-tag[data-tag="All Project APIs"] {
+  margin-top: 1.5rem;
+  background: linear-gradient(105deg, #dceaff, #f7e5df);
+  border-inline-start-color: #315b91;
+}
+.swagger-ui .swagger-project-label {
+  margin: 1rem 0 .45rem;
+  padding: .5rem .75rem;
+  border-inline-start: .25rem solid var(--powder);
+  border-radius: .45rem;
+  background: #f9fbff;
+  color: var(--ink);
+  font-size: .95rem;
+  font-weight: 750;
+}
+.swagger-ui .opblock-tag svg,
+.swagger-ui .opblock-summary-control svg { fill: var(--ink); color: var(--ink); }
+.swagger-ui .opblock-tag-section.is-open > div,
+.swagger-ui .opblock.is-open .opblock-body { animation: swagger-reveal .22s ease-out both; }
+.swagger-ui .opblock {
+  margin-bottom: .65rem;
+  border-radius: .75rem;
+  background: #fff9;
+  box-shadow: none;
+  transition: box-shadow .18s ease;
+}
+.swagger-ui .opblock:hover { box-shadow: 0 6px 16px #18264516; }
+.swagger-ui .opblock.opblock-get { border-color: #aec9ec; background: #e1edfc; }
+.swagger-ui .opblock.opblock-post { border-color: #ddb8a9; background: #f9e9e4; }
+.swagger-ui .opblock.opblock-get .opblock-summary-method { background: var(--powder); color: var(--ink); }
+.swagger-ui .opblock.opblock-post .opblock-summary-method { background: var(--peach); color: var(--ink); }
+.swagger-ui .opblock .opblock-summary-method { border-radius: .45rem; text-shadow: none; }
+.swagger-ui .opblock .opblock-summary-path,
+.swagger-ui .opblock .opblock-summary-description { color: var(--ink); }
+.swagger-ui .opblock .opblock-summary { padding: .55rem .65rem; }
+.swagger-ui .opblock.opblock-delete { border-color: #ccbfe4; background: #f0eafb; }
+.swagger-ui .opblock.opblock-delete .opblock-summary-method { background: #d4c4ed; color: var(--ink); }
+.swagger-ui button:focus-visible, .swagger-ui input:focus-visible, .swagger-ui select:focus-visible {
+  outline: 2px solid #315b91;
+  outline-offset: 2px;
+}
+
+@keyframes swagger-reveal {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes swagger-background {
+  from { opacity: .45; transform: scale(.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  body::before { animation: none; }
+  .swagger-ui .info, .swagger-ui .opblock-tag-section, .swagger-ui .opblock-tag-section.is-open > div,
+  .swagger-ui .opblock.is-open .opblock-body { animation: none; }
+  .swagger-ui .opblock, .swagger-ui .opblock-tag { transition: none; }
+}

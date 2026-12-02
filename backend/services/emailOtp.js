@@ -53,7 +53,7 @@ function install(router,generateTokens){
    if(entry.user_id!=null && (!eligible(user)||user.id!==entry.user_id))return invalid();
    if(entry.user_id==null){
     if(user)return invalid(); // account appeared after request; require a fresh challenge
-    try{user=await User.create({id:await getNextSequence('user'),username:'otp_'+crypto.randomBytes(12).toString('hex'),email,password_hash:await bcrypt.hash(crypto.randomBytes(32).toString('hex'),12),role:'user',project_id:null,email_verified_at:new Date()});}catch(e){if(e.code===11000)return invalid();throw e;}
+    try{user=await User.create({id:await getNextSequence('user'),username:'otp_'+crypto.randomBytes(12).toString('hex'),email,password_hash:await bcrypt.hash(crypto.randomBytes(32).toString('hex'),12),role:'client',project_id:null,email_verified_at:new Date()});}catch(e){if(e.code===11000)return invalid();throw e;}
    }else{
     const verified=await User.updateOne({id:user.id,email,is_active:true,role:{$in:['client','user','admin']}},{$set:{email_verified_at:new Date()}});if(!verified.matchedCount)return invalid();
    }

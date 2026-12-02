@@ -13,9 +13,42 @@ sys.path.insert(0, str(root_dir / "python"))
 from nlp.preprocessing import clean_unicode_and_limit, preprocess_text, detect_language_hint
 from nlp.tokenizer import tokenize_and_lemmatize
 from nlp.entity_extractor import extract_entities
-from nlp.intent_detector import detect_intent
+from nlp.intent_detector import detect_intent, train_intent_model, train_resource_intent_model
 from nlp.profile_models import ProjectProfile, IntentSpec, EntityTypeSpec, GazetteerValue, ThresholdsSpec
 from nlp.profile_loader import build_profile_context
+
+
+def test_resource_models_fit_and_stay_scoped_to_each_project():
+    catalog_resources = (("products", ("show products", "product details", "products kaatunga")),)
+    payroll_resources = (("payslips", ("show payslips", "payslip details", "payslips kaatunga")),)
+    catalog = train_resource_intent_model("CATALOG", catalog_resources)
+    payroll = train_resource_intent_model("PAYROLL", payroll_resources)
+    assert catalog.pipeline is not None and payroll.pipeline is not None
+    assert train_resource_intent_model("CATALOG", catalog_resources) is catalog
+    assert detect_intent("products kaatunga", profile=ProjectProfile(), intent_model=catalog).intent_name == "products"
+    assert "products" not in payroll.pipeline.classes_
+    assert "payslips" not in catalog.pipeline.classes_
+
+
+def test_intent_classifier_abstains_when_two_known_intents_are_close():
+    profile = ProjectProfile(intents=[
+        IntentSpec(name="Cats", examples=["show cat", "list cat"]),
+        IntentSpec(name="Dogs", examples=["show dog", "list dog"]),
+    ])
+    result = detect_intent("show", profile=profile, intent_model=train_intent_model(profile))
+    assert result.intent_name == "Unknown"
+    assert {item["intent"] for item in result.alternatives} == {"Cats", "Dogs"}
+
+
+def test_intent_classifier_abstains_without_known_features():
+    profile = ProjectProfile(intents=[
+        IntentSpec(name="Pricing", examples=["price", "cost"]),
+        IntentSpec(name="Inventory", examples=["stock", "quantity"]),
+    ])
+    model = train_intent_model(profile)
+    assert model.pipeline is not None
+    result = detect_intent("zzzzz", profile=profile, intent_model=model)
+    assert (result.intent_name, result.confidence, result.alternatives) == ("Unknown", 0.0, [])
 
 
 @pytest.fixture(scope="module")

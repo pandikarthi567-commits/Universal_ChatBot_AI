@@ -1,7 +1,6 @@
-import ApprovalNotification from "./ApprovalNotification";
 import { useRef, useState } from "react";
 import { LayoutGroup, motion } from "framer-motion";
-import { BarChart3, Bot, BrainCircuit, Database, ExternalLink, FolderKanban, House, LogOut, Menu, MessagesSquare, Search, Settings, X } from "lucide-react";
+import { BarChart3, Bot, BrainCircuit, ExternalLink, FolderKanban, House, LogOut, Menu, MessagesSquare, Search, Settings, X } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import "./SuperAdminShell.css";
 
@@ -18,16 +17,14 @@ const platformItems = [
 
 const applicationItems = [
   { id: "projects", label: "Applications", icon: FolderKanban },
-  { id: "database", label: "Database Details", icon: Database },
   { id: "checker", label: "Chat workspace", icon: MessagesSquare },
-  { id: "intelligence", label: "Conversations", icon: MessagesSquare },
   { id: "profile", label: "Settings", icon: Settings },
 ];
 
-export default function WorkspaceShell({ activeView, onChangeView, onSectionSearch, hasDatabaseProjects, children }) {
-  const { auth, logout, reconnecting } = useAuth();
+export default function WorkspaceShell({ activeView, onChangeView, onSectionSearch, onHome, onLogout, children }) {
+  const { auth } = useAuth();
   const isPlatform = auth?.role === "super_admin";
-  const items = isPlatform ? platformItems : applicationItems.filter(item => item.id !== "database" || hasDatabaseProjects);
+  const items = isPlatform ? platformItems : applicationItems;
   const current = items.find(item => item.id === activeView) || items[0];
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef(null);
@@ -56,10 +53,10 @@ export default function WorkspaceShell({ activeView, onChangeView, onSectionSear
       <aside className="control-sidebar flex min-w-0 flex-col gap-3 min-[1025px]:gap-0" data-menu-open={menuOpen}
         onKeyDown={event=>{if(event.key==="Escape" && menuOpen) closeMenu();}}>
         <div className="control-sidebar-header">
-        <div className="control-brand">
+        <button type="button" className="control-brand text-left" onClick={onHome} aria-label="Back to chatbot home">
           <span className="control-logo"><Bot size={34} /></span>
           <strong>Universal<br />AI Chatbot</strong>
-        </div>
+        </button>
           <button type="button" className="control-menu-toggle" ref={menuButton} aria-controls="workspace-navigation workspace-account-actions"
             aria-expanded={menuOpen} aria-label={menuOpen ? "Close workspace menu" : "Open workspace menu"}
             onClick={()=>menuOpen ? closeMenu() : setMenuOpen(true)}>
@@ -92,7 +89,7 @@ export default function WorkspaceShell({ activeView, onChangeView, onSectionSear
               <small className="block font-normal text-indigo-100">{isPlatform ? "Super administrator" : "Application workspace"}</small>
             </span>
           </button>
-          <button type="button" className="control-nav-item control-sidebar-signout" onClick={logout}><LogOut size={19} /> Sign out</button>
+          <button type="button" className="control-nav-item control-sidebar-signout" onClick={onLogout}><LogOut size={19} /> Logout</button>
         </div>
       </aside>
       <div className="control-main">
@@ -120,10 +117,6 @@ export default function WorkspaceShell({ activeView, onChangeView, onSectionSear
               ) : <p>No matching sections</p>}
             </div>}
           </form>
-          {isPlatform && <ApprovalNotification onOpen={()=>{
-            navigate("projects");
-            window.dispatchEvent(new Event("approvals:open"));
-          }}/>}
           <a href={swaggerUrl} target="_blank" rel="noopener noreferrer"
             aria-label="Open Swagger API in a new tab" title="Open Swagger API"
             className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl border border-indigo-300/55 bg-charcoal-900 px-2.5 text-sm font-semibold text-ink hover:bg-indigo-400/10 focus-visible:outline focus-visible:outline-indigo-500">
@@ -131,9 +124,6 @@ export default function WorkspaceShell({ activeView, onChangeView, onSectionSear
             <span className="hidden lg:inline">Swagger API</span>
           </a>
         </header>
-        <div role="status" aria-live="polite" className={reconnecting?"border-b border-indigo-300/40 bg-indigo-400/10 px-4 py-2 text-sm text-ink":"sr-only"}>
-          {reconnecting ? "Reconnecting to the server… Your session is retained." : ""}
-        </div>
         {children}
       </div>
     </div>

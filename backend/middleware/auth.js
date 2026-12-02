@@ -16,7 +16,7 @@ async function authenticateToken(req, res, next) {
         if (decoded && decoded.token_type !== "refresh") {
           const user = await require("../models/User").findOne({id:decoded.user_id,is_active:true}).select("id username role project_id");
           if (!user) return res.status(401).json({detail:"Account is no longer active"});
-          req.user = {...decoded, username:user.username, role:user.role==="super_admin"?"super_admin":"user", project_id:user.project_id || null};
+          req.user = {...decoded, username:user.username, role:user.role, project_id:user.project_id || null};
           return next();
         }
       } catch (jwtErr) {
@@ -35,7 +35,6 @@ async function authenticateToken(req, res, next) {
             { "auth_config.apiKey": token },
           ],
           is_active: true,
-          approval_status: {$ne:"pending"},
         });
         if (proj) {
           req.user = {
@@ -61,7 +60,6 @@ async function authenticateToken(req, res, next) {
             { "auth_config.token": apiKey },
           ],
           is_active: true,
-          approval_status: {$ne:"pending"},
         });
         if (proj) {
           req.user = {

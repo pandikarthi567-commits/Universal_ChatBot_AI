@@ -1,6 +1,7 @@
 const axios = require("axios");
 
-const PYTHON_NLP_URL = process.env.PYTHON_NLP_URL || "http://127.0.0.1:8001";
+const PYTHON_NLP_URL = "http://127.0.0.1:8001";
+const localRequest = { proxy: false, maxRedirects: 0 };
 
 /**
  * Call Python NLP microservice for text preprocessing, NLTK tokenization,
@@ -8,7 +9,10 @@ const PYTHON_NLP_URL = process.env.PYTHON_NLP_URL || "http://127.0.0.1:8001";
  * If Python NLP microservice is unavailable or offline, executes a controlled
  * semantic AI fallback using the configured AI Provider Manager.
  */
-async function processQuestionWithNLP({ question, projectCode = null, candidates = [], extraStatuses = [] }) {
+async function processQuestionWithNLP({
+  question, projectCode = null, candidates = [], extraStatuses = [], semanticFallback = true,
+  useResourceModel = false,
+}) {
   try {
     const response = await axios.post(
       `${PYTHON_NLP_URL}/api/nlp/process`,
@@ -17,8 +21,9 @@ async function processQuestionWithNLP({ question, projectCode = null, candidates
         project_code: projectCode,
         candidates,
         extra_statuses: extraStatuses,
+        use_resource_model: useResourceModel,
       },
-      { timeout: Number(process.env.NLP_TIMEOUT_MS || 8000) }
+      { ...localRequest, timeout: Number(process.env.NLP_TIMEOUT_MS || 8000) }
     );
     return response.data;
   } catch (err) {
@@ -46,7 +51,7 @@ async function processQuestionWithNLP({ question, projectCode = null, candidates
     }
 
     // If intent already resolved or candidates are empty, return immediately in 0ms
-    if (detected || !candidates || candidates.length === 0) {
+    if (detected || !semanticFallback || !candidates || candidates.length === 0) {
       return {
         original_question: question,
         normalized_text: question.toLowerCase().trim(),
@@ -142,7 +147,7 @@ Output ONLY a JSON object with this exact structure:
  */
 async function cleanResumeWithNLP(text) {
   try {
-    const response = await axios.post(`${PYTHON_NLP_URL}/api/nlp/resume/clean`, { text }, { timeout: 8000 });
+    const response = await axios.post(`${PYTHON_NLP_URL}/api/nlp/resume/clean`, { text }, { ...localRequest, timeout: 8000 });
     return response.data;
   } catch (err) {
     return {
@@ -158,7 +163,7 @@ async function cleanResumeWithNLP(text) {
  */
 async function extractResumeWithNLP(resume_text) {
   try {
-    const response = await axios.post(`${PYTHON_NLP_URL}/api/nlp/resume/extract`, { resume_text }, { timeout: 8000 });
+    const response = await axios.post(`${PYTHON_NLP_URL}/api/nlp/resume/extract`, { resume_text }, { ...localRequest, timeout: 8000 });
     return response.data;
   } catch (err) {
     return {
@@ -173,7 +178,7 @@ async function extractResumeWithNLP(resume_text) {
  */
 async function analyzeResumeWithNLP(payload) {
   try {
-    const response = await axios.post(`${PYTHON_NLP_URL}/api/nlp/resume/analyze`, payload, { timeout: 8000 });
+    const response = await axios.post(`${PYTHON_NLP_URL}/api/nlp/resume/analyze`, payload, { ...localRequest, timeout: 8000 });
     return response.data;
   } catch (err) {
     return {
@@ -184,6 +189,8 @@ async function analyzeResumeWithNLP(payload) {
 }
 
 module.exports = {
+  PYTHON_NLP_URL,
+  localRequest,
   processQuestionWithNLP,
   cleanResumeWithNLP,
   extractResumeWithNLP,

@@ -35,7 +35,7 @@ function install(router,generateTokens){
    }else{
     // Google is authoritative for Gmail and Workspace email identities.
     if(!email.endsWith('@gmail.com')&&!p.hd)return res.status(403).json({detail:'Use a Gmail or Google Workspace account.'});
-    user=await User.create({id:await getNextSequence('user'),username:'google_'+crypto.randomBytes(12).toString('hex'),email,google_sub:p.sub,password_hash:await bcrypt.hash(crypto.randomBytes(32).toString('hex'),12),role:'user',project_id:null});
+    user=await User.create({id:await getNextSequence('user'),username:'google_'+crypto.randomBytes(12).toString('hex'),email,google_sub:p.sub,password_hash:await bcrypt.hash(crypto.randomBytes(32).toString('hex'),12),role:'client',project_id:null});
    }
    return res.json(generateTokens(user,user.project_id));
   }catch(e){return res.status(401).json({detail:'Google sign-in could not be verified.'});}

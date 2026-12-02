@@ -12,7 +12,7 @@ const cors = require("cors");
 const jwt = require("jsonwebtoken");
 const connectDB = require("./config/db");
 const mongoose = require("mongoose");
-const { swaggerUi, swaggerOptions, getDynamicSwaggerSpec, projectSwaggerSpec } = require("./config/swagger");
+const { swaggerUi, swaggerOptions, getDynamicSwaggerSpec } = require("./config/swagger");
 const { router: authRouter, ensureSuperAdmin } = require("./routes/auth");
 const { JWT_SECRET } = require("./middleware/auth");
 const projectsRouter = require("./routes/projects");
@@ -20,12 +20,12 @@ const endpointsRouter = require("./routes/endpoints");
 const intentsRouter = require("./routes/intents");
 const chatRouter = require("./routes/chat");
 const nlpRouter = require("./routes/nlp");
-const Project = require("./models/Project");
 const ChatMessage = require("./models/ChatMessage");
 const Intent = require("./models/Intent");
 const { getNextSequence } = require("./models/Counter");
 const { processQuestionWithNLP } = require("./services/nlpService");
 const universal = require("./universal/routes");
+const { PYTHON_NLP_URL, localRequest } = require("./services/nlpService");
 
 // Process-level unhandled rejection & exception handlers to prevent abrupt process termination
 process.on("unhandledRejection", (reason, promise) => {
@@ -37,6 +37,7 @@ process.on("uncaughtException", (err) => {
 
 const app = express();
 const PORT = process.env.PORT || 8000;
+const HOST = process.env.HOST || "0.0.0.0";
 
 // Connect to MongoDB Atlas
 connectDB().then(() => {
@@ -99,36 +100,27 @@ app.get(["/health", "/api/health"], (req, res) => {
     database: "MongoDB Atlas",
     database_ready: mongoose.connection.readyState === 1,
     swagger_ui: `http://localhost:${PORT}/docs`,
-    nlp_service: process.env.PYTHON_NLP_URL || "http://127.0.0.1:8001",
+    nlp_service: PYTHON_NLP_URL,
   });
 });
 
-// Dynamic Swagger UI Documentation & OpenAPI Spec (with Live Project Endpoints)
-app.get("/swagger.json", async (req, res) => {
-  try {
-    const spec = await getDynamicSwaggerSpec();
-    res.json(spec);
-  } catch (err) {
-    res.json(projectSwaggerSpec());
-  }
-});
-
-// Single Project Swagger JSON Spec
-app.get("/swagger/project/:code.json", async (req, res) => {
+async function sendProjectSpec(req, res) {
+  res.set("Cache-Control", "no-store");
   try {
     const spec = await getDynamicSwaggerSpec(req.params.code);
+    if (!spec) return res.status(404).json({ detail: "Active project specification not available" });
     res.json(spec);
-  } catch (err) {
-    res.json(projectSwaggerSpec());
+  } catch {
+    res.status(503).json({ detail: "Project specification unavailable" });
   }
-});
+}
 
-// Serve Swagger UI with "Select a definition" dropdown matching OAS 3.0 specification
-app.use("/docs", swaggerUi.serve);
-app.get("/docs", swaggerUi.setup(null, {
-  ...swaggerOptions,
-  swaggerOptions:{url:"/swagger.json",docExpansion:"list",defaultModelsExpandDepth:-1},
-}));
+app.get("/swagger.json", sendProjectSpec);
+app.get("/swagger/project/:code.json", sendProjectSpec);
+
+app.get("/docs/theme.css", (req, res) => res.sendFile(path.join(__dirname, "config", "swagger-theme.css")));
+app.use("/docs", swaggerUi.serveFiles(null, swaggerOptions));
+app.get("/docs", swaggerUi.setup(null, swaggerOptions));
 app.use("/swagger", (req, res) => res.redirect("/docs"));
 
 // Routes
@@ -147,8 +139,7 @@ const { authenticateToken, requireAdmin } = require("./middleware/auth");
 
 app.get("/admin/profile/:project", authenticateToken, requireAdmin, async (req, res) => {
   try {
-    const pythonUrl = process.env.PYTHON_NLP_URL || "http://127.0.0.1:8001";
-    const response = await axios.get(`${pythonUrl}/admin/profile/${req.params.project}`);
+    const response = await axios.get(`${PYTHON_NLP_URL}/admin/profile/${encodeURIComponent(req.params.project)}`, localRequest);
     res.json(response.data);
   } catch (err) {
     res.status(err.response?.status || 500).json(err.response?.data || { detail: err.message });
@@ -157,13 +148,16 @@ app.get("/admin/profile/:project", authenticateToken, requireAdmin, async (req, 
 
 app.put("/admin/profile/:project", authenticateToken, requireAdmin, async (req, res) => {
   try {
-    const pythonUrl = process.env.PYTHON_NLP_URL || "http://127.0.0.1:8001";
-    const response = await axios.put(`${pythonUrl}/admin/profile/${req.params.project}`, req.body);
+    const response = await axios.put(`${PYTHON_NLP_URL}/admin/profile/${encodeURIComponent(req.params.project)}`, req.body, localRequest);
     res.json(response.data);
   } catch (err) {
     res.status(err.response?.status || 500).json(err.response?.data || { detail: err.message });
   }
 });
+
+// Serve the built app from the same origin as the API. Vite still handles development.
+const frontendDist = path.resolve(__dirname, "../frontend/dist");
+app.use(express.static(frontendDist, { redirect: false }));
 
 // Legacy unrestricted project proxy removed. Use /api/chat/:projectCode.
 // Global Error Handler
@@ -176,14 +170,14 @@ app.use((err, req, res, next) => {
 });
 
 // Start Server
-app.listen(PORT, "0.0.0.0", () => {
+app.listen(PORT, HOST, () => {
   console.log("==============================================================");
   console.log(`  Universal Chatbot API - Node.js Backend`);
   console.log(`  Port        : http://localhost:${PORT}`);
   console.log(`  Swagger UI  : http://localhost:${PORT}/docs`);
   console.log(`  Health Check: http://localhost:${PORT}/health`);
   console.log(`  Database    : MongoDB Atlas`);
-  console.log(`  Python NLP  : ${process.env.PYTHON_NLP_URL || "http://127.0.0.1:8001"}`);
+  console.log(`  Python NLP  : ${PYTHON_NLP_URL}`);
   console.log("==============================================================");
 });
 

@@ -18,7 +18,13 @@
         "good afternoon",
         "good evening",
         "vanakkam",
-        "hello there"
+        "hello there",
+        "hey there",
+        "hiya",
+        "namaskaram",
+        "காலை வணக்கம்",
+        "மாலை வணக்கம்",
+        "அனைவருக்கும் வணக்கம்"
       ],
       "entities_expected": []
     },
@@ -29,7 +35,19 @@
         "show protect data",
         "check protect status",
         "show records for protect",
-        "fetch protect details"
+        "fetch protect details",
+        "look up the protect project",
+        "can you display the protect entries",
+        "what is the current protect status",
+        "pull up the latest protect records",
+        "protect details sollunga",
+        "protect records kaatunga",
+        "protect status enna",
+        "protect விவரங்களை காட்டு",
+        "protect பதிவுகளை காண்பிக்கவும்",
+        "protect நிலை என்ன",
+        "புரொடெக்ட் தகவல்களை பார்க்க வேண்டும்",
+        "புரொடெக்ட் பதிவுகள் எத்தனை"
       ],
       "entities_expected": []
     }

@@ -122,21 +122,23 @@ const PRESET_OPENAPI_SPECS = {
   ),
 };
 
-export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, onOpenProject }) {
+export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated }) {
   const [tab, setTab] = useState("spec"); // "zip" | "spec" | "docs" | "probe"
-  const [name, setName] = useState("");
-  const [projectCode, setProjectCode] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
+  const [name, setName] = useState("Medical Shop API");
+  const [projectCode, setProjectCode] = useState("MEDSHOP");
+  const [baseUrl, setBaseUrl] = useState("http://localhost:5000");
   const [integrationMode, setIntegrationMode] = useState("MODE_B_DIRECT_API");
 
   // Tab payloads
-  const [specContent, setSpecContent] = useState("");
-  const [docsText, setDocsText] = useState("");
+  const [specContent, setSpecContent] = useState(PRESET_OPENAPI_SPECS.medical_shop);
+  const [specFormat, setSpecFormat] = useState("json");
+  const [docsText, setDocsText] = useState(
+    "# Medical Shop Knowledge Base\n\n## Overview\nOnline Pharmacy & Medical Shop management application providing prescription fulfillment, medicine pricing, and door delivery.\n\n## Return Policy\nMedicines can be returned within 48 hours with original packaging and intact blister seals.\n\n## Delivery Times\nStandard delivery takes 2 to 4 hours in metro areas. Express delivery is available for urgent medications."
+  );
   const [zipBase64, setZipBase64] = useState(null);
   const [zipFileName, setZipFileName] = useState("");
   const [healthPath, setHealthPath] = useState("/health");
 
-  const [readingZip, setReadingZip] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [analysisResult, setAnalysisResult] = useState(null);
@@ -147,43 +149,29 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setZipBase64(null);
-    setZipFileName("");
-    if (!file.name.toLowerCase().endsWith(".zip")) {
+    if (!file.name.endsWith(".zip")) {
       setError("Please select a valid .zip archive.");
       return;
     }
 
-    if (file.size > 25 * 1024 * 1024) {
-      setError("File exceeds 25 MB limit.");
+    if (file.size > 50 * 1024 * 1024) {
+      setError("File exceeds 50MB limit.");
       return;
     }
 
     setError("");
     setZipFileName(file.name);
-    setReadingZip(true);
     const reader = new FileReader();
     reader.onload = () => {
       const b64 = reader.result.split(",")[1];
       setZipBase64(b64);
-      setReadingZip(false);
     };
-    reader.onerror = () => { setReadingZip(false); setZipFileName(""); setError("Could not read the ZIP file."); };
     reader.readAsDataURL(file);
   };
 
   const handleRunAnalysis = async () => {
-    if (loading || readingZip || analysisResult) return;
-    if (!name.trim() || !/^[A-Z0-9][A-Z0-9_-]{0,62}$/i.test(projectCode.trim())) {
-      setError("Enter an application name and a project code of up to 63 letters, numbers, dashes or underscores.");
-      return;
-    }
-    if ((tab==="probe" || baseUrl.trim()) && !/^https?:\/\/[^\s]+$/i.test(baseUrl.trim())) {
-      setError("Enter an HTTP or HTTPS API base URL.");
-      return;
-    }
-    if ((tab==="spec" && !specContent.trim()) || (tab==="docs" && !docsText.trim()) || (tab==="zip" && !zipBase64)) {
-      setError("Provide the selected source before running analysis.");
+    if (!name.trim() || !projectCode.trim()) {
+      setError("Project Name and Code are required.");
       return;
     }
 
@@ -204,9 +192,11 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
           : tab === "docs"
           ? "docs_import"
           : "base_url_probe",
-      ...(tab==="zip" ? {zip_base64:zipBase64} : tab==="spec" ?
-        {spec_content:specContent.trim(),spec_format:specContent.trim().startsWith("{")?"json":"yaml"} :
-        tab==="docs" ? {docs_text:docsText.trim()} : {health_path:healthPath}),
+      zip_base64: zipBase64,
+      spec_content: specContent,
+      spec_format: specFormat,
+      docs_text: docsText,
+      health_path: healthPath,
     };
 
     try {
@@ -232,8 +222,7 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
         initial={{ opacity: 0, scale: 0.95, y: 15 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
-        role="dialog" aria-modal="true" aria-labelledby="analyzer-title"
-        className="relative flex max-h-[92dvh] w-full flex-col max-w-4xl overflow-hidden rounded-2xl border border-charcoal-700 bg-charcoal-900 shadow-2xl"
+        className="relative max-h-[92vh] w-full max-w-4xl overflow-hidden rounded-2xl border border-charcoal-700 bg-charcoal-900 shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-charcoal-750 px-6 py-4">
@@ -242,7 +231,7 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
               <Wand2 className="h-5 w-5" />
             </div>
             <div>
-              <h2 id="analyzer-title" className="font-display text-lg font-bold text-ink">
+              <h2 className="font-display text-base font-bold text-ink">
                 Automatic Project Analyzer & Onboarding Studio
               </h2>
               <p className="text-xs text-steel-400">
@@ -252,7 +241,6 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
           </div>
           <button
             onClick={onClose}
-            disabled={loading}
             className="rounded-lg p-1.5 text-steel-400 hover:bg-charcoal-800 hover:text-ink"
           >
             <X className="h-5 w-5" />
@@ -260,12 +248,7 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
         </div>
 
         {/* Content Body */}
-        <div className="min-h-0 overflow-y-auto p-4 space-y-5 sm:p-6">
-          <ol className="grid grid-cols-3 gap-2 rounded-xl bg-indigo-400/10 p-3 text-xs font-bold">
-            <li>1. Application setup</li><li>2. Choose source</li><li aria-current={analysisResult?"step":undefined}>3. Review results</li>
-          </ol>
-          <fieldset disabled={loading || Boolean(analysisResult)} className="min-w-0 space-y-5">
-
+        <div className="max-h-[calc(92vh-140px)] overflow-y-auto p-6 space-y-5">
           {error && (
             <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-800">
               <AlertCircle className="h-4 w-4 shrink-0 text-rose-800" />
@@ -480,11 +463,9 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
             )}
           </div>
 
-          </fieldset>
           {/* Analysis Results Preview */}
           {analysisResult && (
             <motion.div
-              ref={element=>element?.scrollIntoView({block:"nearest"})}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               className="rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 space-y-3"
@@ -495,7 +476,7 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
                   Analysis Completed Successfully!
                 </div>
                 <span className="font-mono text-[11px] text-emerald-800">
-                  Submitted for Super Admin approval
+                  Status: Ready for Chatbot Execution
                 </span>
               </div>
 
@@ -534,15 +515,14 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
         <div className="flex items-center justify-between border-t border-charcoal-750 px-6 py-3.5 bg-charcoal-950/40">
           <button
             onClick={onClose}
-            disabled={loading}
             className="rounded-xl border border-charcoal-700 px-4 py-2 text-xs font-medium text-steel-400 hover:bg-charcoal-800 hover:text-ink"
           >
             {analysisResult ? "Done" : "Cancel"}
           </button>
 
           <button
-            onClick={analysisResult ? ()=>onOpenProject(analysisResult.project) : handleRunAnalysis}
-            disabled={loading || readingZip}
+            onClick={handleRunAnalysis}
+            disabled={loading}
             className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-coral-500 to-coral-600 px-5 py-2 text-xs font-semibold text-ink shadow-lg shadow-coral-500/25 hover:from-coral-600 hover:to-coral-700 disabled:opacity-50"
           >
             {loading ? (
@@ -553,7 +533,7 @@ export default function ProjectAnalyzerModal({ open, onClose, onProjectCreated, 
             ) : (
               <>
                 <Sparkles className="h-4 w-4" />
-                {analysisResult ? "Open Application" : "Run Automatic Analysis"}
+                Run Automatic Analysis
               </>
             )}
           </button>

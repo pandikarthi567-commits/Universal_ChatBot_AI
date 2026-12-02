@@ -34,17 +34,14 @@ function resolveDatabaseUri(project) {
 /**
  * Dynamically discover collections/tables and schema for any connected project database.
  */
-async function discoverSchema(project, {strict=false} = {}) {
+async function discoverSchema(project) {
   if (!project.db_access_enabled) return [];
   const { uri, type, dbName } = resolveDatabaseUri(project);
-  if (!uri) {
-    if (strict) throw new Error('Connection not configured');
-    return [];
-  }
+  if (!uri) return [];
 
   const cacheKey = `schema_${project.id}`;
   const cached = schemaCache.get(cacheKey);
-  if (!strict && cached && Date.now() - cached.timestamp < SCHEMA_TTL_MS) {
+  if (cached && Date.now() - cached.timestamp < SCHEMA_TTL_MS) {
     return cached.resources;
   }
 
@@ -62,10 +59,10 @@ async function discoverSchema(project, {strict=false} = {}) {
         for (const colInfo of collections) {
           const colName = colInfo.name;
           // Skip internal mongo collections
-          if (colName.startsWith('system.') || colName.startsWith('fs.') || (strict && SENSITIVE_TABLES.test(colName))) continue;
+          if (colName.startsWith('system.') || colName.startsWith('fs.')) continue;
 
           const col = db.collection(colName);
-          const sampleDocs = await col.find({}, {maxTimeMS:5000}).limit(5).toArray();
+          const sampleDocs = await col.find({}).limit(5).toArray();
 
           const fieldMap = new Map();
           for (const doc of sampleDocs) {
@@ -252,7 +249,6 @@ async function discoverSchema(project, {strict=false} = {}) {
 
     schemaCache.set(cacheKey, { timestamp: Date.now(), resources: discovered });
   } catch (err) {
-    if (strict) throw err;
     console.warn(`[Database Discovery] Failed to discover schema for ${project.project_code}:`, err.message);
   }
 

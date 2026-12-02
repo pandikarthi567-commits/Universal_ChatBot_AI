@@ -382,6 +382,7 @@ module.exports = {
   plan,
   rank,
   tokens,
+  words,
   validateResources,
   analyzeQuestionIntent,
 };

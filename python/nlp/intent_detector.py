@@ -5,6 +5,7 @@ and out-of-domain fallback with top-3 alternatives.
 ZERO domain-specific words.
 """
 from dataclasses import dataclass, field
+from functools import lru_cache
 import logging
 from typing import Any
 
@@ -14,7 +15,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import FeatureUnion, Pipeline
 
-from nlp.profile_models import ProjectProfile
+from nlp.profile_models import IntentSpec, ProjectProfile
 
 logger = logging.getLogger("intent_detector")
 
@@ -51,22 +52,39 @@ class TrainedIntentModel:
     intent_entities_expected: dict[str, list[str]] = field(default_factory=dict)
 
 
-def train_intent_model(profile: ProjectProfile) -> TrainedIntentModel:
-    exact_map: dict[str, str] = {}
-    example_list: list[tuple[str, str]] = []
-    expected_entities: dict[str, list[str]] = {}
+def normalize_intent_example(text: str) -> str:
+    return " ".join(text.casefold().split())
 
-    X: list[str] = []
-    y: list[str] = []
+
+@lru_cache(maxsize=64)
+def train_resource_intent_model(
+    project_code: str, resources: tuple[tuple[str, tuple[str, ...]], ...]
+) -> TrainedIntentModel:
+    """Fit a bounded, project-specific model from approved resource examples."""
+    intents = [IntentSpec(name=name, examples=list(examples)) for name, examples in resources]
+    if not any(intent.name.casefold() == "greeting" for intent in intents):
+        intents.append(IntentSpec(name="Greeting", examples=["hello", "good morning", "vanakkam", "வணக்கம்"]))
+    return train_intent_model(ProjectProfile(project_code=project_code, intents=intents))
+
+
+def train_intent_model(profile: ProjectProfile) -> TrainedIntentModel:
+    labels_by_example: dict[str, set[str]] = {}
+    expected_entities: dict[str, list[str]] = {}
 
     for it in profile.intents:
         expected_entities[it.name] = it.entities_expected or []
         for ex in it.examples:
-            norm_ex = ex.lower().strip()
-            exact_map[norm_ex] = it.name
-            example_list.append((norm_ex, it.name))
-            X.append(norm_ex)
-            y.append(it.name)
+            norm_ex = normalize_intent_example(ex)
+            if norm_ex:
+                labels_by_example.setdefault(norm_ex, set()).add(it.name)
+
+    exact_map = {ex: next(iter(labels)) for ex, labels in labels_by_example.items() if len(labels) == 1}
+    conflicting = len(labels_by_example) - len(exact_map)
+    if conflicting:
+        logger.warning("Excluded %d intent examples with conflicting labels", conflicting)
+    example_list = list(exact_map.items())
+    X = list(exact_map)
+    y = list(exact_map.values())
 
     unique_classes = set(y)
     if len(unique_classes) < 2:
@@ -111,7 +129,7 @@ def detect_intent(
 ) -> IntentDetectionResult:
     if entities is None:
         entities = {}
-    q_norm = (normalized_question or "").strip().lower()
+    q_norm = normalize_intent_example(normalized_question or "")
     q_raw = (raw_question or normalized_question or "").strip()
 
     if profile is None:
@@ -134,21 +152,24 @@ def detect_intent(
     matched_by = "classifier"
 
     # 1. Exact match against training examples
-    if intent_model and q_norm in intent_model.exact_map:
-        matched_intent = intent_model.exact_map[q_norm]
+    if intent_model:
+        matched_intent = intent_model.exact_map.get(normalize_intent_example(q_raw)) or intent_model.exact_map.get(q_norm)
+    else:
+        matched_intent = None
+    if matched_intent:
         scores[matched_intent] = 0.99
         matched_by = "exact_example"
 
     # 2. High-confidence fuzzy match against examples (>= 92%)
     if not scores and intent_model and intent_model.example_list:
-        best_fuzz = 0.0
-        best_intent = None
+        fuzzy_scores: dict[str, float] = {}
         for ex, it_name in intent_model.example_list:
             ratio = fuzz.ratio(q_norm, ex)
-            if ratio > best_fuzz:
-                best_fuzz = ratio
-                best_intent = it_name
-        if best_fuzz >= 92.0 and best_intent:
+            fuzzy_scores[it_name] = max(ratio, fuzzy_scores.get(it_name, 0.0))
+        ranked_fuzzy = sorted(fuzzy_scores.items(), key=lambda item: item[1], reverse=True)
+        best_intent, best_fuzz = ranked_fuzzy[0]
+        runner_up = ranked_fuzzy[1][1] if len(ranked_fuzzy) > 1 else 0.0
+        if best_fuzz >= 92.0 and best_fuzz - runner_up >= 3.0:
             scores[best_intent] = round(best_fuzz / 100.0, 4)
             matched_by = "fuzzy_example"
 
@@ -156,8 +177,11 @@ def detect_intent(
     if intent_model and intent_model.pipeline is not None:
         try:
             pipe = intent_model.pipeline
-            probs = pipe.predict_proba([q_norm])[0]
-            classes = pipe.classes_
+            features = pipe.named_steps["feats"].transform([q_norm])
+            classifier = pipe.named_steps["clf"]
+            # Intercept probabilities alone cannot identify a query with no known features.
+            probs = classifier.predict_proba(features)[0] if features.nnz else []
+            classes = classifier.classes_
             for cls_name, prob in zip(classes, probs):
                 current_score = scores.get(cls_name, float(prob))
                 # Add small bonus if extracted entities match expected entities for intent
@@ -188,6 +212,8 @@ def detect_intent(
 
     top_intent = sorted_intents[0][0] if sorted_intents else "Unknown"
     top_score = sorted_intents[0][1] if sorted_intents else 0.0
+    if matched_by == "classifier" and len(sorted_intents) > 1 and top_score - sorted_intents[1][1] < 0.05:
+        top_intent = "Unknown"
 
     # 5. Greeting / Small-talk isolation and token count guard
     if top_intent.lower() == "greeting":

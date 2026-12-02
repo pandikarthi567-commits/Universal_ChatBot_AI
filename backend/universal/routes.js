@@ -3,8 +3,6 @@
 const express = require('express');
 const Project = require('../models/Project');
 const Endpoint = require('../models/Endpoint');
-const ChatMessage = require('../models/ChatMessage');
-const {getNextSequence} = require('../models/Counter');
 const { authenticateToken, requireAdmin, requireProjectOwner, canChat } = require('../middleware/auth');
 const { answerQuestion } = require('./engine');
 const { validateResources } = require('./planner');
@@ -34,34 +32,21 @@ function throttle(req, res, next) {
   next();
 }
 
-async function answerAndSave(project,user,sessionId,question,options){
-  const result=await answerQuestion(project,user,sessionId,question,options);
-  const exchange={
-    session_id:sessionId,project_id:project.id,project_name:project.name,
-    project_code:project.project_code,user_id:user.user_id,question,
-    correlation_id:result.correlation_id,source:result.source,
-  };
-  const userId=await getNextSequence("chat_message");
-  const assistantId=await getNextSequence("chat_message");
-  await ChatMessage.insertMany([
-    {...exchange,id:userId,role:"user",content:question},
-    {...exchange,id:assistantId,role:"assistant",content:result.answer,answer:result.answer,
-      response_type:result.response_type,status:result.success?"SUCCESS":"ERROR"},
-  ]);
-  return result;
-}
-
 async function ask(req, res) {
   try {
     const b = req.body || {};
     let code = req.params.projectCode || b.project_code;
     if (code && typeof code !== 'string') return res.status(400).json({ detail: 'Invalid project code' });
+    if (b.project_code != null && (typeof b.project_code !== 'string' ||
+        b.project_code.toUpperCase() !== code?.toUpperCase())) {
+      return res.status(400).json({ detail: 'Project mismatch' });
+    }
 
     const id = Number(b.project_id || req.user.project_id);
     const filter = code ? { project_code: code.toUpperCase() } : { id };
     if (!code && !Number.isSafeInteger(id)) return res.status(400).json({ detail: 'Explicit project required' });
 
-    const project = await Project.findOne({ ...filter, is_active: true, approval_status: {$ne:"pending"} });
+    const project = await Project.findOne({ ...filter, is_active: true });
     if (!project) return res.status(404).json({ detail: 'Active project not found' });
 
     if (!canChat(req.user,project)) {
@@ -82,7 +67,7 @@ async function ask(req, res) {
       return res.status(400).json({ detail: 'session_id (1-128 chars) and question (1-2000 chars) are required' });
     }
 
-    const answer = await answerAndSave(project, req.user, b.session_id.trim(), b.question.trim());
+    const answer = await answerQuestion(project, req.user, b.session_id.trim(), b.question.trim());
     res.json(answer);
   } catch (err) {
     console.error('Universal query failed:', err);
@@ -100,11 +85,15 @@ async function ask(req, res) {
  */
 async function streamAsk(req, res) {
   const b = req.method === 'GET' ? req.query : req.body || {};
-  let code = req.params.projectCode || b.project_code;
+  const code = req.params.projectCode || b.project_code;
+  if (b.project_code != null && (typeof b.project_code !== 'string' ||
+      b.project_code.toUpperCase() !== code.toUpperCase())) {
+    return res.status(400).json({ detail: 'Project mismatch' });
+  }
   const id = Number(b.project_id || req.user.project_id);
   const filter = code ? { project_code: String(code).toUpperCase() } : { id };
 
-  const project = await Project.findOne({ ...filter, is_active: true, approval_status: {$ne:"pending"} });
+  const project = await Project.findOne({ ...filter, is_active: true });
   if (!project) {
     return res.status(404).json({ detail: 'Active project not found' });
   }
@@ -112,8 +101,9 @@ async function streamAsk(req, res) {
   if (!canChat(req.user,project)) {
     return res.status(403).json({ detail: 'Project access denied' });
   }
-
-  if (b.project_id && Number(b.project_id) !== project.id) return res.status(400).json({detail:"Project mismatch"});
+  if (b.project_id != null && Number(b.project_id) !== project.id) {
+    return res.status(400).json({ detail: 'Project mismatch' });
+  }
 
   const sessionId = String(b.session_id || '').trim();
   const question = String(b.question || '').trim();
@@ -137,7 +127,7 @@ async function streamAsk(req, res) {
   }, 15000);
   try {
     send({ status: 'thinking' });
-    const result = await answerAndSave(project, req.user, sessionId, question, {
+    const result = await answerQuestion(project, req.user, sessionId, question, {
       signal: controller.signal,
       onToken: token => send({ token }),
     });
@@ -150,7 +140,35 @@ async function streamAsk(req, res) {
   }
 }
 
-router.post('/chat/:projectCode', authenticateToken, throttle, ask);
+async function authenticateProjectKey(req, res, next) {
+  const key = req.get('X-API-Key') || req.get('API-Key');
+  if (!key) return res.status(401).json({ detail: 'Provide the project API key in X-API-Key' });
+  try {
+    const project = await Project.findOne({
+      project_code: req.params.projectCode.toUpperCase(),
+      is_active: true,
+      $or: [{ 'auth_config.api_key': key }, { 'auth_config.apiKey': key }],
+    }, { id: 1, name: 1, project_code: 1 });
+    if (!project) return res.status(401).json({ detail: 'Invalid API key or inactive project' });
+    req.user = { user_id: -Number(project.id), role: 'user', project_id: project.id };
+    req.verifiedProject = project;
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+router.get('/chat/:projectCode', authenticateProjectKey, throttle, (req, res) => {
+  res.set('Cache-Control', 'no-store').json({
+    success: true,
+    project_code: req.verifiedProject.project_code,
+    project_name: req.verifiedProject.name,
+  });
+});
+router.post('/chat/:projectCode', (req, res, next) => {
+  const authenticate = req.get('X-API-Key') || req.get('API-Key') ? authenticateProjectKey : authenticateToken;
+  return authenticate(req, res, next);
+}, throttle, ask);
 const handleStream = (req, res, next) => streamAsk(req, res).catch(next);
 router.post('/chat/:projectCode/stream', authenticateToken, throttle, handleStream);
 router.get('/chat/:projectCode/stream', authenticateToken, throttle, handleStream);
