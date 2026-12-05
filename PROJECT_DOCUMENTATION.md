@@ -64,6 +64,7 @@ Run the last command only for a new setup. Keep the existing local configuration
 | `ENCRYPTION_KEY` | At least 32 characters for encrypted application connection settings |
 | `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_PASSWORD` | Bootstrap credentials for the super administrator |
 | `PORT`, `CORS_ORIGINS` | Backend listener port and allowed browser origins. Vite proxies to port 8000 by default. |
+| `PYTHON_NLP_URL` | Python FastAPI base URL. Defaults to `http://127.0.0.1:8001`. For separate Render services in the same region, use `http://` followed by the Python Private Service's internal host and port. |
 | `JWT_ACCESS_EXPIRES_IN` | Access-token lifetime. The example uses `120s`. |
 | `OPENAI_API_KEY` | Private server-side key for generated text and images. |
 | `OPENAI_MODEL`, `OPENAI_IMAGE_MODEL` | Text and image model IDs available to the configured OpenAI API project. |

@@ -1,6 +1,7 @@
 const axios = require("axios");
 
-const PYTHON_NLP_URL = "http://127.0.0.1:8001";
+const PYTHON_NLP_URL = (process.env.PYTHON_NLP_URL?.trim() || "http://127.0.0.1:8001")
+  .replace(/\/+$/, "");
 const localRequest = { proxy: false, maxRedirects: 0 };
 
 /**
