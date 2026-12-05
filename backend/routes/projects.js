@@ -60,7 +60,75 @@ router.get("/chat-options", authenticateToken, async (req, res) => {
 const statusFields = "id name project_code is_active approval_status reviewed_at review_note owner_user_id updated_at -_id";
 const reviewDetailFields = "description created_at integration_mode analysis_status db_access_enabled db_config.db_type db_config.db_name metadata.universal.resources.source";
 const workspaceAccounts = { role: { $in: ["admin", "client", "user"] }, is_active: true };
-const assignmentFields = "id username full_name email project_id -_id";
+const assignmentFields = "id username full_name email project_id project_permissions -_id";
+const developmentTypes = ["Software Development", "Web Development"];
+const targetPlatforms = ["Windows", "Web", "Cross-Platform"];
+const databaseTypes = ["mongodb", "postgresql", "mysql", "mssql", "sqlite", "supabase"];
+
+function canManageAssignment(user, action) {
+  const permissions = user.project_permissions;
+  if (!user.project_id || permissions?.project_id !== user.project_id) return false;
+  return action === "view" ? permissions.edit === true || permissions.delete === true : permissions[action] === true;
+}
+
+function managerFilter(user, action = "view") {
+  if (user.role === "super_admin") return {};
+  if (!["admin", "client", "user"].includes(user.role) || !(user.user_id > 0)) return null;
+  const owner = ownerFilter(user);
+  if (!canManageAssignment(user, action)) return owner;
+  return { $or: [owner, { id: user.project_id, ...usableProjects }] };
+}
+
+function managementActions(user, project) {
+  const managesAll = user.role === "super_admin" || user.user_id === project.owner_user_id;
+  return {
+    can_edit: managesAll || (project.id === user.project_id && canManageAssignment(user, "edit")),
+    can_delete: managesAll || (project.id === user.project_id && canManageAssignment(user, "delete")),
+  };
+}
+
+function validRegistrationSettings({ development_type, target_platform, is_active }) {
+  return (development_type === undefined || developmentTypes.includes(development_type)) &&
+    (target_platform === undefined || targetPlatforms.includes(target_platform)) &&
+    (is_active === undefined || typeof is_active === "boolean");
+}
+
+router.get("/management", authenticateToken, async (req, res, next) => {
+  const scope = managerFilter(req.user);
+  if (!scope) return res.status(403).json({ detail: "Workspace account required." });
+  try {
+    const projects = await Project.find(scope).select(statusFields).sort({ updated_at: -1 }).lean();
+    res.set("Cache-Control", "no-store").json(projects);
+  } catch (error) { next(error); }
+});
+
+router.get("/:id/registration", authenticateToken, async (req, res, next) => {
+  const scope = managerFilter(req.user);
+  if (!scope) return res.status(403).json({ detail: "Workspace account required." });
+  const projectId = Number(req.params.id);
+  if (!Number.isSafeInteger(projectId) || projectId < 1) return res.status(400).json({ detail: "Invalid application ID." });
+  try {
+    const project = await Project.findOne({ id: projectId, ...scope }).lean();
+    if (!project) return res.status(404).json({ detail: "Application not found." });
+    const { id, name, project_code, description, development_type, target_platform, base_url, health_path,
+      auth_type, auth_config, db_access_enabled, db_config, is_active, approval_status, review_note,
+      reviewed_at, created_at, updated_at, integration_mode, analysis_status, created_by } = project;
+    const resources = project.metadata?.universal?.resources;
+    const databaseResources = Array.isArray(resources) ? resources.filter(resource => resource?.source === "database") : [];
+    res.set("Cache-Control", "no-store").json({
+      id, name, project_code, description, development_type, target_platform, base_url, health_path,
+      auth_type, db_access_enabled, is_active, approval_status, review_note, reviewed_at, created_at, updated_at,
+      integration_mode, analysis_status, created_by, ...managementActions(req.user, project),
+      auth_config: {
+        header_name: auth_config?.header_name,
+        has_token: Boolean(auth_config?.token || auth_config?.bearer_token),
+        has_api_key: Boolean(auth_config?.api_key || auth_config?.apiKey),
+      },
+      db_config: db_config && { db_type: db_config.db_type, db_name: db_config.db_name, has_connection: Boolean(db_config.encrypted_uri) },
+      metadata: { universal: { resources: databaseResources } },
+    });
+  } catch (error) { next(error); }
+});
 
 function reviewDetails(project, includeDatabaseName) {
   const resources = project.metadata?.universal?.resources;
@@ -148,6 +216,7 @@ router.get("/:id/assigned-users", requireAdmin, async (req, res, next) => {
 // POST /api/projects/register - Register a project manually
 router.post("/register", requireWorkspace, async (req, res) => {
   try {
+    if (!validRegistrationSettings(req.body || {})) return res.status(400).json({ detail: "Invalid registration settings." });
     const {
       name,
       project_code,
@@ -182,8 +251,15 @@ router.post("/register", requireWorkspace, async (req, res) => {
       return res.status(409).json({ detail: `Project code '${project_code}' already exists.` });
     }
 
-    const generatedBearer = auth_config?.token || `bearer_${cleanSlug}_${require("crypto").randomBytes(32).toString("hex")}`;
-    const generatedApiKey = auth_config?.api_key || `key_${cleanSlug}_${require("crypto").randomBytes(32).toString("hex")}`;
+    const resolvedAuthType = auth_type === "none" && auth_config === null
+      ? "none"
+      : auth_type && auth_type !== "none" ? auth_type : "bearer_and_api_key";
+    const generatedBearer = ["bearer", "bearer_and_api_key"].includes(resolvedAuthType)
+      ? auth_config?.token || `bearer_${cleanSlug}_${require("crypto").randomBytes(32).toString("hex")}`
+      : undefined;
+    const generatedApiKey = ["api_key", "bearer_and_api_key"].includes(resolvedAuthType)
+      ? auth_config?.api_key || `key_${cleanSlug}_${require("crypto").randomBytes(32).toString("hex")}`
+      : undefined;
     const resolvedHeaderName = auth_config?.header_name || "X-API-Key";
 
     const resolvedAuthConfig = {
@@ -191,7 +267,6 @@ router.post("/register", requireWorkspace, async (req, res) => {
       api_key: generatedApiKey,
       header_name: resolvedHeaderName,
     };
-    const resolvedAuthType = (auth_type && auth_type !== "none") ? auth_type : "bearer_and_api_key";
 
     const hasDbAccess = Boolean(db_access_enabled);
     let resolvedDbConfig = null;
@@ -233,6 +308,8 @@ router.post("/register", requireWorkspace, async (req, res) => {
     const project = new Project({
       id: projectId,
       name: name.trim(),
+      development_type: req.body.development_type,
+      target_platform: req.body.target_platform,
       project_code: cleanCode,
       description: description ? description.trim() : `The ${name.trim()} application API service`,
       base_url: resolvedBaseUrl,
@@ -250,7 +327,7 @@ router.post("/register", requireWorkspace, async (req, res) => {
       owner_user_id: Number(req.user.user_id),
       approval_status: "pending",
       created_by: req.user?.username || "admin",
-      is_active: true,
+      is_active: req.body.is_active ?? true,
     });
     await project.save();
 
@@ -614,8 +691,16 @@ router.get("/:id", requireProjectOwner, async (req, res) => {
 });
 
 // PUT /api/projects/:id - Update project
-router.put("/:id", requireProjectOwner, async (req, res) => {
+router.put("/:id", authenticateToken, async (req, res) => {
   try {
+    const scope = managerFilter(req.user, "edit");
+    if (!scope) return res.status(403).json({ detail: "Workspace account required." });
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ detail: "Invalid application ID." });
+    const filter = { id, ...scope };
+    if (!validRegistrationSettings(req.body || {})) return res.status(400).json({ detail: "Invalid registration settings." });
+    const current = await Project.findOne(filter);
+    if (!current) return res.status(404).json({ detail: "Application not found." });
     const {
       name,
       description,
@@ -630,15 +715,22 @@ router.put("/:id", requireProjectOwner, async (req, res) => {
       llm_config,
       db_access_enabled,
       db_config,
+      development_type,
+      target_platform,
+      is_active,
+      database_resources,
     } = req.body;
 
     const updateSet = {
       name: name ? name.trim() : undefined,
+      development_type,
+      target_platform,
+      is_active,
       description: description !== undefined ? description : undefined,
       base_url: base_url ? base_url.trim().replace(/\/+$/, "") : undefined,
       health_path: health_path !== undefined ? health_path : undefined,
       auth_type: auth_type || undefined,
-      auth_config: auth_config !== undefined ? auth_config : undefined,
+      auth_config,
       integration_mode: integration_mode || undefined,
       allowed_domains: allowed_domains || undefined,
       enable_mutating_actions: false,
@@ -649,23 +741,61 @@ router.put("/:id", requireProjectOwner, async (req, res) => {
 
     if (db_access_enabled !== undefined) {
       updateSet.db_access_enabled = Boolean(db_access_enabled);
+      if (db_access_enabled && !db_config && !current.db_config?.encrypted_uri) {
+        return res.status(400).json({ detail: "Provide the project database connection." });
+      }
       if (db_access_enabled && db_config) {
         const rawUri = db_config.db_uri || db_config.uri;
-        if (!rawUri || !["mongodb","postgresql","mysql","mssql","sqlite","supabase"].includes(db_config.db_type || "mongodb")) return res.status(400).json({detail:"Valid supported database type and connection required"});
-        updateSet.db_config = {
+        const type = db_config.db_type || "mongodb";
+        if (!databaseTypes.includes(type) || (!rawUri && (!current.db_config?.encrypted_uri || current.db_config.db_type !== type))) {
+          return res.status(400).json({ detail: "Provide a valid database connection when enabling access or changing the database type." });
+        }
+        if (rawUri) updateSet.db_config = {
           db_type: db_config.db_type || "mongodb",
           encrypted_uri: rawUri ? encrypt(rawUri) : undefined,
           masked_uri: rawUri ? maskDatabaseUri(rawUri) : undefined,
           db_name: db_config.db_name || undefined,
           updated_at: new Date(),
         };
+        else {
+          updateSet["db_config.db_name"] = db_config.db_name || null;
+          updateSet["db_config.updated_at"] = new Date();
+        }
       } else if (!db_access_enabled) {
         updateSet.db_config = null;
       }
     }
 
+    if (database_resources !== undefined) {
+      let resources;
+      try {
+        resources = validateResources(database_resources);
+        if (resources.some(resource => resource.source !== "database") || (resources.length && !(db_access_enabled ?? current.db_access_enabled))) {
+          throw new Error("Database resources require enabled database access.");
+        }
+      } catch (error) { return res.status(400).json({ detail: error.message }); }
+      const existing = current.metadata?.universal?.resources;
+      updateSet["metadata.universal.resources"] = [
+        ...(Array.isArray(existing) ? existing.filter(resource => resource?.source !== "database") : []),
+        ...resources,
+      ];
+    }
+
+    if (req.body.preserve_credentials === true && auth_type) {
+      const previous = current.auth_config;
+      const bearer = ["bearer", "bearer_and_api_key"].includes(auth_type);
+      const apiKey = ["api_key", "bearer_and_api_key"].includes(auth_type);
+      const token = auth_config?.token || previous?.token || previous?.bearer_token;
+      const key = auth_config?.api_key || previous?.api_key || previous?.apiKey;
+      if ((bearer && !token) || (apiKey && !key)) return res.status(400).json({ detail: "Enter or generate the enabled project credentials." });
+      updateSet.auth_config = bearer || apiKey ? {
+        ...(bearer && { token }),
+        ...(apiKey && { api_key: key, header_name: auth_config?.header_name || previous?.header_name || "X-API-Key" }),
+      } : null;
+    }
+
     const project = await Project.findOneAndUpdate(
-      { id: Number(req.params.id) },
+      filter,
       { $set: updateSet },
       { new: true }
     );
@@ -674,6 +804,7 @@ router.put("/:id", requireProjectOwner, async (req, res) => {
       return res.status(404).json({ detail: "Project not found" });
     }
 
+    if (req.body.preserve_credentials === true || req.user.user_id !== current.owner_user_id) return res.json({ id: project.id });
     res.json(sanitizeProject(project));
   } catch (err) {
     res.status(500).json({ detail: err.message });
@@ -704,15 +835,47 @@ router.patch("/:id/status", requireProjectOwner, async (req, res) => {
 router.post("/:id/assign-user", requireAdmin, async (req,res) => {
   try {
     const id = Number(req.params.id);
-    const { user_id, email } = req.body || {};
+    const { user_id, user_ids, email, can_edit = false, can_delete = false } = req.body || {};
+    if (typeof can_edit !== "boolean" || typeof can_delete !== "boolean") {
+      return res.status(400).json({ detail: "Invalid assignment permissions." });
+    }
+    const bulk = user_ids !== undefined;
+    if (bulk && (!Array.isArray(user_ids) || !user_ids.length || user_ids.length > 50 ||
+      !user_ids.every(value => Number.isSafeInteger(value) && value > 0))) {
+      return res.status(400).json({ detail: "Select between 1 and 50 valid users." });
+    }
     const account = Number.isSafeInteger(user_id) && user_id > 0 ? { id: user_id } :
       typeof email === "string" && email.trim() ? { email: email.trim().toLowerCase() } : null;
-    if (!Number.isSafeInteger(id) || id < 1 || !account) return res.status(400).json({detail:"Application ID and workspace account required."});
+    if (!Number.isSafeInteger(id) || id < 1 || (!bulk && !account)) return res.status(400).json({detail:"Application ID and workspace account required."});
     if (!await Project.exists({id,...usableProjects})) return res.status(409).json({detail:"Approve and activate the application before assigning it."});
-    const user = await User.findOneAndUpdate({...workspaceAccounts,...account},{$set:{project_id:id}},{new:true}).select(assignmentFields);
+    const update = { $set: { project_id: id, project_permissions: { project_id: id, edit: can_edit, delete: can_delete } } };
+    if (bulk) {
+      const ids = [...new Set(user_ids)];
+      const filter = { ...workspaceAccounts, id: { $in: ids } };
+      if (await User.countDocuments(filter) !== ids.length) return res.status(404).json({ detail: "One or more workspace accounts are unavailable." });
+      const result = await User.updateMany(filter, update);
+      return res.json({ assigned_count: result.matchedCount });
+    }
+    const user = await User.findOneAndUpdate({...workspaceAccounts,...account},update,{new:true}).select(assignmentFields);
     if (!user) return res.status(404).json({detail:"Active workspace account not found."});
     return res.json(user);
   } catch (err) { return res.status(500).json({detail:"Could not assign user"}); }
+});
+
+router.patch("/:id/assigned-users/:userId", requireAdmin, async (req, res, next) => {
+  const id = Number(req.params.id), userId = Number(req.params.userId);
+  const { can_edit, can_delete } = req.body || {};
+  if (![id, userId].every(value => Number.isSafeInteger(value) && value > 0) ||
+      typeof can_edit !== "boolean" || typeof can_delete !== "boolean") {
+    return res.status(400).json({ detail: "Invalid assignment permissions." });
+  }
+  try {
+    const user = await User.findOneAndUpdate({ ...workspaceAccounts, id: userId, project_id: id }, {
+      $set: { project_permissions: { project_id: id, edit: can_edit, delete: can_delete } },
+    }, { new: true }).select(assignmentFields);
+    if (!user) return res.status(404).json({ detail: "Assigned user not found." });
+    res.json(user);
+  } catch (error) { next(error); }
 });
 
 router.delete("/:id/assigned-users/:userId", requireAdmin, async (req, res, next) => {
@@ -721,7 +884,7 @@ router.delete("/:id/assigned-users/:userId", requireAdmin, async (req, res, next
     return res.status(400).json({ detail: "Invalid application or user ID." });
   }
   try {
-    await User.updateOne({ ...workspaceAccounts, id: userId, project_id: id }, { $set: { project_id: null } });
+    await User.updateOne({ ...workspaceAccounts, id: userId, project_id: id }, { $set: { project_id: null }, $unset: { project_permissions: 1 } });
     res.status(204).end();
   } catch (error) { next(error); }
 });
@@ -736,7 +899,7 @@ router.delete("/:id", authenticateToken, async (req, res) => {
     const canOwnProjects = ["admin", "client", "user"].includes(req.user.role) && Number(req.user.user_id) > 0;
     if (!isSuperAdmin && !canOwnProjects) return res.status(403).json({detail:"Workspace account required"});
 
-    const filter = isSuperAdmin ? {id:projectId} : {id:projectId, ...ownerFilter(req.user)};
+    const filter = { id: projectId, ...managerFilter(req.user, "delete") };
     const project = await Project.findOneAndUpdate(filter, { $set: { is_active: false } });
     if (!project) {
       return isSuperAdmin
@@ -750,7 +913,7 @@ router.delete("/:id", authenticateToken, async (req, res) => {
     await ProjectKnowledge.deleteMany({ project_id: projectId });
     await require("../models/IntegrationCredential").deleteMany({project_id:projectId});
     await require("../models/PendingAction").deleteMany({project_id:projectId});
-    await User.updateMany({project_id:projectId}, {$set:{project_id:null}});
+    await User.updateMany({project_id:projectId}, {$set:{project_id:null}, $unset:{project_permissions:1}});
     await Project.deleteOne({id:projectId});
 
     res.status(204).send();

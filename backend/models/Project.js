@@ -6,6 +6,8 @@ const projectSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     project_code: { type: String, required: true, unique: true, trim: true },
     description: { type: String, default: null },
+    development_type: { type: String, enum: ["Software Development", "Web Development"] },
+    target_platform: { type: String, enum: ["Windows", "Web", "Cross-Platform"] },
     base_url: { type: String, required: true, trim: true },
     health_path: { type: String, default: null },
     auth_type: { type: String, default: "none" },

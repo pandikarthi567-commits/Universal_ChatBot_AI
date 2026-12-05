@@ -13,12 +13,14 @@ const platformItems = [
   { id: "intelligence", label: "Conversations", icon: MessagesSquare },
   { id: "projects", label: "Projects", icon: FolderKanban },
   { id: "approvals", label: "Application Approvals", icon: ClipboardCheck },
+  { id: "application-details", label: "Manage Applications", icon: FolderKanban },
   { id: "profile", label: "Settings", icon: Settings },
 ];
 
 const applicationItems = [
   { id: "projects", label: "Applications", icon: FolderKanban },
   { id: "application-status", label: "Application Status", icon: ClipboardCheck },
+  { id: "application-details", label: "Application Details", icon: FolderKanban },
   { id: "checker", label: "Chat workspace", icon: MessagesSquare },
   { id: "profile", label: "Settings", icon: Settings },
 ];

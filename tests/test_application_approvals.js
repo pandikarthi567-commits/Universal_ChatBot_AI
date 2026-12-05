@@ -29,6 +29,101 @@ function request(method, path, userId, { params = {}, body = {} } = {}) {
   });
 }
 
+test("bulk assignment grants independent permissions and only Super Admin can update them", async context => {
+  const accounts = [{ id: 1, role: "super_admin" }, { id: 2, role: "client" }, { id: 3, role: "client" }];
+  context.mock.method(User, "findOne", ({ id }) => ({ select: () => accounts.find(user => user.id === id) }));
+  context.mock.method(Project, "exists", async filter => filter.id === 12);
+  context.mock.method(User, "countDocuments", async filter => filter.id.$in.length);
+  context.mock.method(User, "updateMany", async (filter, update) => {
+    const recipients = accounts.filter(user => filter.id.$in.includes(user.id));
+    recipients.forEach(user => Object.assign(user, update.$set));
+    return { matchedCount: recipients.length };
+  });
+  context.mock.method(User, "findOneAndUpdate", (filter, update) => {
+    const user = accounts.find(account => account.id === filter.id && account.project_id === filter.project_id);
+    return { select: () => user && Object.assign(user, update.$set) };
+  });
+  const project = { id: 12, owner_user_id: 5, is_active: true, approval_status: "approved" };
+  context.mock.method(Project, "findOne", filter => {
+    const granted = filter.$or?.some(scope => scope.id === 12 && scope.is_active && scope.approval_status.$in.includes(project.approval_status));
+    const match = filter.id === 12 && granted ? project : null;
+    return Object.assign(Promise.resolve(match), { lean: async () => match });
+  });
+  context.mock.method(Project, "findOneAndUpdate", async (filter, update) => {
+    if (update.$set.is_active === false && !filter.$or) return null;
+    assert.equal(filter.$or?.some(scope => scope.id === 12), true);
+    return project;
+  });
+  const params = { id: "12" };
+  const assigned = await request("post", "/:id/assign-user", 1, { params, body: { user_ids: [2, 3], can_edit: true } });
+  assert.equal(assigned.data.assigned_count, 2);
+  for (const user of [2, 3]) {
+    const details = await request("get", "/:id/registration", user, { params });
+    assert.equal(details.data.can_edit, true);
+    assert.equal(details.data.can_delete, false);
+    assert.equal((await request("delete", "/:id", user, { params })).status, 403);
+  }
+  const permissionRequest = { params: { ...params, userId: "2" }, body: { can_edit: false, can_delete: true } };
+  assert.equal((await request("patch", "/:id/assigned-users/:userId", 2, permissionRequest)).status, 403);
+  assert.equal((await request("patch", "/:id/assigned-users/:userId", 1, permissionRequest)).status, 200);
+  assert.equal((await request("put", "/:id", 2, { params, body: { name: "Updated" } })).status, 404);
+  assert.equal((await request("put", "/:id", 3, { params, body: { name: "Updated" } })).status, 200);
+  const details = await request("get", "/:id/registration", 2, { params });
+  assert.equal(details.data.can_edit, false);
+  assert.equal(details.data.can_delete, true);
+  project.approval_status = "rejected";
+  assert.equal((await request("get", "/:id/registration", 2, { params })).status, 404);
+});
+
+test("registration management permits owners and Super Admin while preserving saved credentials", async context => {
+  const project = {
+    id: 12, name: "Catalog", owner_user_id: 2, approval_status: "rejected",
+    development_type: "Web Development", target_platform: "Web",
+    auth_config: { token: "existing-token", api_key: "existing-key" },
+    db_config: { db_type: "postgresql", encrypted_uri: "existing-connection" },
+    metadata: { universal: { resources: [{ source: "api", endpoint_id: 9 }] } },
+  };
+  const users = [
+    { id: 1, role: "super_admin" }, { id: 2, role: "client" },
+    { id: 3, role: "client", project_id: 12 },
+  ];
+  const visible = filter => filter.id === project.id && (!filter.owner_user_id || filter.owner_user_id === project.owner_user_id);
+  context.mock.method(User, "findOne", ({ id }) => ({ select: () => users.find(user => user.id === id) }));
+  context.mock.method(Project, "findOne", filter => {
+    const record = visible(filter) ? project : null;
+    return Object.assign(Promise.resolve(record), { lean: async () => record });
+  });
+  context.mock.method(Project, "findOneAndUpdate", async (filter, { $set }) => {
+    if (!visible(filter)) return null;
+    assert.equal($set.auth_config.token, "existing-token");
+    assert.equal($set.auth_config.api_key, "existing-key");
+    assert.equal($set["db_config.db_name"], "catalog");
+    assert.equal($set.db_config, undefined);
+    assert.equal($set.approval_status, undefined);
+    assert.deepEqual($set["metadata.universal.resources"], project.metadata.universal.resources);
+    assert.equal($set.is_active, false);
+    return project;
+  });
+  const params = { id: "12" };
+  const registration = user => request("get", "/:id/registration", user, { params });
+  const update = user => request("put", "/:id", user, { params, body: {
+    name: "Updated catalog", development_type: "Web Development", target_platform: "Web",
+    is_active: false, preserve_credentials: true, auth_type: "bearer_and_api_key",
+    db_access_enabled: true, db_config: { db_type: "postgresql", db_name: "catalog" }, database_resources: [],
+  } });
+  assert.equal((await registration(3)).status, 404);
+  assert.equal((await update(3)).status, 404);
+  assert.equal((await request("delete", "/:id", 3, { params })).status, 403);
+  for (const user of [1, 2]) {
+    const details = await registration(user);
+    assert.equal(details.data.target_platform, "Web");
+    assert.equal(details.data.auth_config.has_token, true);
+    assert.equal(details.data.db_config.has_connection, true);
+    assert.doesNotMatch(JSON.stringify(details.data), /existing-token|existing-key|existing-connection/);
+    assert.deepEqual((await update(user)).data, { id: 12 });
+  }
+});
+
 test("application review details expose configuration summaries without connection credentials", async context => {
   const project = {
     id: 12, name: "Catalog", project_code: "CATALOG", owner_user_id: 2, reviewed_by: 1,

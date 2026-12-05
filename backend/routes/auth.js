@@ -248,7 +248,12 @@ router.patch("/users/:id/access", requireAdmin, async (req,res)=>{
     const account = { id, role: { $in: ["admin","client","user"] } };
     const unavailable = project_id !== null && !await require("../models/Project").exists({ id: project_id, ...usableProjects });
     // Allow a role change on an existing assignment while a rejected application is under review.
-    const user=await User.findOneAndUpdate(unavailable ? {...account, project_id} : account,{$set:{role,project_id}},{new:true}).select(profileFields);
+    let user = await User.findOneAndUpdate({ ...account, project_id }, { $set: { role } }, { new: true }).select(profileFields);
+    if (!user && !unavailable) {
+      user = await User.findOneAndUpdate({ ...account, project_id: { $ne: project_id } }, {
+        $set: { role, project_id }, $unset: { project_permissions: 1 },
+      }, { new: true }).select(profileFields);
+    }
     if(!user && unavailable) return res.status(400).json({detail:"Select an approved, active application"});
     if(!user) return res.status(404).json({detail:"Editable account not found"});
     res.json(user);

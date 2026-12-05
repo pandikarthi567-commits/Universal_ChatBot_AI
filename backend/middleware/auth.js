@@ -15,9 +15,9 @@ async function authenticateToken(req, res, next) {
       try {
         const decoded = jwt.verify(token, JWT_SECRET);
         if (decoded && decoded.token_type !== "refresh") {
-          const user = await require("../models/User").findOne({id:decoded.user_id,is_active:true}).select("id username role project_id");
+          const user = await require("../models/User").findOne({id:decoded.user_id,is_active:true}).select("id username role project_id project_permissions");
           if (!user) return res.status(401).json({detail:"Account is no longer active"});
-          req.user = {...decoded, username:user.username, role:user.role, project_id:user.project_id || null};
+          req.user = {...decoded, username:user.username, role:user.role, project_id:user.project_id || null, project_permissions:user.project_permissions};
           return next();
         }
       } catch (jwtErr) {

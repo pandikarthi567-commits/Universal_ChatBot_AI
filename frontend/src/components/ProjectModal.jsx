@@ -57,11 +57,11 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
       const hasBearer =
         initialProject.auth_type === "bearer" ||
         initialProject.auth_type === "bearer_and_api_key" ||
-        Boolean(initialProject.auth_config?.token);
+        Boolean(initialProject.auth_config?.token || initialProject.auth_config?.has_token);
       const hasApiKey =
         initialProject.auth_type === "api_key" ||
         initialProject.auth_type === "bearer_and_api_key" ||
-        Boolean(initialProject.auth_config?.api_key);
+        Boolean(initialProject.auth_config?.api_key || initialProject.auth_config?.has_api_key);
 
       setEnableBearer(hasBearer);
       setTokenVal(initialProject.auth_config?.token || "");
@@ -73,14 +73,11 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
       setDbUri("");
       setDbName(initialProject.db_config?.db_name || "");
       setIsActive(Boolean(initialProject.is_active));
-
-      if (initialProject.description?.toLowerCase().includes("web")) {
-        setDevType("Web Development");
-        setPlatform("Web");
-      } else {
-        setDevType("Software Development");
-        setPlatform("Windows");
-      }
+      const legacyWeb = initialProject.description?.toLowerCase().includes("web");
+      setDevType(initialProject.development_type || (legacyWeb ? "Web Development" : "Software Development"));
+      setPlatform(initialProject.target_platform || (legacyWeb ? "Web" : "Windows"));
+      const resources = initialProject.metadata?.universal?.resources;
+      setDatabaseResources(JSON.stringify(Array.isArray(resources) ? resources.filter(resource => resource?.source === "database") : [], null, 2));
     } else {
       setName("");
       setProjectCode("");
@@ -146,15 +143,15 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
       if (enableBearer && tokenVal.trim()) {
         authConfig = { ...(authConfig || {}), token: tokenVal.trim() };
       }
-      if (enableApiKey && apiKeyVal.trim()) {
+      if (enableApiKey && (apiKeyVal.trim() || isEdit)) {
         authConfig = {
           ...(authConfig || {}),
-          api_key: apiKeyVal.trim(),
+          ...(apiKeyVal.trim() && { api_key: apiKeyVal.trim() }),
           header_name: headerName.trim() || "X-API-Key",
         };
       }
 
-      const dbConfigPayload = enableDb && dbUri.trim() ? {
+      const dbConfigPayload = enableDb && (isEdit || dbUri.trim()) ? {
         db_type: dbType,
         db_uri: dbUri.trim(),
         db_name: dbName.trim() || undefined,
@@ -163,6 +160,8 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
       const payload = isEdit
         ? {
             name: name.trim(),
+            development_type: devType,
+            target_platform: platform,
             description: description.trim() || null,
             base_url: baseUrl.trim(),
             health_path: endpointPath.trim() || null,
@@ -170,10 +169,14 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
             ...(authConfig ? { auth_config: authConfig } : {}),
             db_access_enabled: enableDb,
             db_config: dbConfigPayload,
+            ...(enableDb ? { database_resources: JSON.parse(databaseResources) } : {}),
             is_active: isActive,
+            preserve_credentials: true,
           }
         : {
             name: name.trim(),
+            development_type: devType,
+            target_platform: platform,
             project_code: projectCode.trim().toUpperCase(),
             description: description.trim() || null,
             base_url: baseUrl.trim(),
@@ -286,7 +289,7 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
                     value={devType}
                     onChange={(e) => {
                       setDevType(e.target.value);
-                      handleFormatDescription(name, e.target.value, platform);
+                      if (!isEdit) handleFormatDescription(name, e.target.value, platform);
                     }}
                     className="w-full rounded-lg border border-[#56647a]/30 bg-[#f5f7fa] px-3 py-2 text-xs text-ink outline-none focus:border-[#404893]"
                   >
@@ -302,7 +305,7 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
                     value={platform}
                     onChange={(e) => {
                       setPlatform(e.target.value);
-                      handleFormatDescription(name, devType, e.target.value);
+                      if (!isEdit) handleFormatDescription(name, devType, e.target.value);
                     }}
                     className="w-full rounded-lg border border-[#56647a]/30 bg-[#f5f7fa] px-3 py-2 text-xs text-ink outline-none focus:border-[#404893]"
                   >
@@ -507,7 +510,7 @@ export default function ProjectModal({ open, initialProject, onClose, onSubmit }
                 </div>
               </div>
 
-              {enableDb && !isEdit && (
+              {enableDb && (
                 <label className="block text-sm text-steel-300">
                   Approved database resources (JSON)
                   <textarea

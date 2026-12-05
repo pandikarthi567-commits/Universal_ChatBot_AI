@@ -13,6 +13,11 @@ const userSchema = new mongoose.Schema(
     password_hash: { type: String, required: true },
     role: { type: String, default: "client" },
     project_id: { type: Number, default: null, index: true },
+    project_permissions: {
+      project_id: Number,
+      edit: Boolean,
+      delete: Boolean,
+    },
 
     is_active: { type: Boolean, default: true },
     created_at: { type: Date, default: Date.now },

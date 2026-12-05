@@ -201,7 +201,8 @@ function ApplicationReview({ project, onReviewed }) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [accounts, setAccounts] = useState(null);
-  const [selectedUser, setSelectedUser] = useState("");
+  const [selectedUsers, setSelectedUsers] = useState([]);
+  const [permissions, setPermissions] = useState({ can_edit: false, can_delete: false });
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [message, setMessage] = useState("");
@@ -214,7 +215,7 @@ function ApplicationReview({ project, onReviewed }) {
     const request = new AbortController();
     setAccounts(null);
     setAccountError("");
-    setSelectedUser("");
+    setSelectedUsers([]);
     apiRequest(`${url}/assigned-users?search=${encodeURIComponent(query)}`, { signal: request.signal })
       .then(({ data }) => { if (!request.signal.aborted) setAccounts(data); })
       .catch(failure => { if (!request.signal.aborted) setAccountError(failure.message); });
@@ -243,10 +244,10 @@ function ApplicationReview({ project, onReviewed }) {
 
   function assign(event) {
     event.preventDefault();
-    const user = accounts?.candidates.find(candidate => String(candidate.id) === selectedUser);
-    if (!user) return;
-    if (user.project_id != null && !window.confirm(`Replace ${user.full_name || user.username}’s existing application assignment?`)) return;
-    save("/assign-user", { method: "POST", body: { user_id: user.id } }, "Application assigned.");
+    if (!selectedUsers.length) return;
+    const replacing = accounts.candidates.filter(user => selectedUsers.includes(user.id) && user.project_id != null);
+    if (replacing.length && !window.confirm(`Replace the existing application assignment for ${replacing.map(accountName).join(", ")}?`)) return;
+    save("/assign-user", { method: "POST", body: { user_ids: selectedUsers, ...permissions } }, "Application assignments saved.");
   }
 
   return <motion.section className="control-panel space-y-5" aria-label="Application approval and assignment"
@@ -268,10 +269,9 @@ function ApplicationReview({ project, onReviewed }) {
       {accountError && <p role="alert" className="text-rose-700">{accountError}</p>}
       {!accounts && !accountError && <p role="status">Loading users…</p>}
       {accounts?.assigned.length === 0 && <p className="text-sm text-steel-400">No users assigned.</p>}
-      {accounts?.assigned.map(user => <div key={user.id} className="flex flex-wrap items-center justify-between gap-2">
-        <p className="break-all text-sm">{accountName(user)} <span className="text-steel-400">· {user.email}</span></p>
-        <button className="studio-secondary" type="button" disabled={busy} aria-label={`Remove assignment for ${user.username}`} onClick={() => save(`/assigned-users/${user.id}`, { method: "DELETE" }, "Assignment removed.")}>Remove</button>
-      </div>)}
+      {accounts?.assigned.map(user => <AssignedUser key={user.id} user={user} busy={busy}
+        onSave={body => save(`/assigned-users/${user.id}`, { method: "PATCH", body }, "Permissions updated.")}
+        onRemove={() => save(`/assigned-users/${user.id}`, { method: "DELETE" }, "Assignment removed.")} />)}
       {canAssign ? <>
         <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); }}>
           <label className="flex-1 text-sm font-semibold">Find a workspace user
@@ -279,18 +279,53 @@ function ApplicationReview({ project, onReviewed }) {
           </label>
           <button className="studio-secondary" type="submit">Search</button>
         </form>
-        {accounts && <form className="flex flex-wrap items-end gap-2" onSubmit={assign}>
-          <label className="min-w-0 flex-1 text-sm font-semibold">User to assign
-            <select className={field} value={selectedUser} onChange={event => setSelectedUser(event.target.value)}>
-              <option value="">{accounts.candidates.length ? "Select a user" : "No matching workspace users"}</option>
-              {accounts.candidates.map(user => <option key={user.id} value={user.id}>{accountName(user)} · {user.email}</option>)}
-            </select>
-          </label>
-          <button className="studio-primary" type="submit" disabled={busy || !selectedUser}>Assign application</button>
+        {accounts && <form className="space-y-3" onSubmit={assign}>
+          <fieldset className="space-y-2" disabled={busy}>
+            <legend className="text-sm font-semibold">Users to assign</legend>
+            <div className="max-h-52 space-y-2 overflow-y-auto rounded-xl border border-indigo-300/40 p-3">
+              {!accounts.candidates.length && <p className="text-sm text-steel-400">No matching workspace users.</p>}
+              {accounts.candidates.map(user => <label key={user.id} className="flex items-center gap-2 break-all text-sm">
+                <input type="checkbox" checked={selectedUsers.includes(user.id)} onChange={event => {
+                  const checked = event.target.checked;
+                  setSelectedUsers(current => checked ? [...current, user.id] : current.filter(id => id !== user.id));
+                }} />
+                {accountName(user)} · {user.email}
+              </label>)}
+            </div>
+            <PermissionOptions permissions={permissions} onChange={setPermissions} />
+          </fieldset>
+          <button className="studio-primary" type="submit" disabled={busy || !selectedUsers.length}>Assign selected users ({selectedUsers.length})</button>
         </form>}
       </> : <p className="text-sm text-steel-400">An application must be approved and active before you can assign users.</p>}
     </div>
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {message && <p role="status">{message}</p>}
   </motion.section>;
+}
+
+function PermissionOptions({ permissions, onChange }) {
+  return <div className="flex flex-wrap gap-4 text-sm">
+    {Object.entries({ can_edit: "Can edit application", can_delete: "Can delete application" }).map(([key, label]) => (
+      <label key={key} className="flex items-center gap-2">
+        <input type="checkbox" checked={permissions[key]} onChange={event => onChange({ ...permissions, [key]: event.target.checked })} />
+        {label}
+      </label>
+    ))}
+  </div>;
+}
+
+function AssignedUser({ user, busy, onSave, onRemove }) {
+  const current = user.project_permissions?.project_id === user.project_id ? user.project_permissions : null;
+  const [permissions, setPermissions] = useState({ can_edit: current?.edit === true, can_delete: current?.delete === true });
+  return <form className="space-y-2 rounded-xl border border-indigo-300/35 p-3" onSubmit={event => {
+    event.preventDefault();
+    onSave(permissions);
+  }}>
+    <p className="break-all text-sm font-semibold">{accountName(user)} <span className="font-normal text-steel-400">· {user.email}</span></p>
+    <fieldset disabled={busy}><PermissionOptions permissions={permissions} onChange={setPermissions} /></fieldset>
+    <div className="flex flex-wrap gap-2">
+      <button className="studio-secondary" type="submit" disabled={busy}>Save permissions</button>
+      <button className="studio-secondary" type="button" disabled={busy} onClick={onRemove}>Remove assignment</button>
+    </div>
+  </form>;
 }
