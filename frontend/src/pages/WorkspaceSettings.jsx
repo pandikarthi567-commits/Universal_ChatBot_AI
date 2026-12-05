@@ -204,7 +204,7 @@ function UserRow({user,projects,onSave,onDelete}) {
     <td className="px-3 py-2.5"><span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-xs font-bold ${user.is_active?"bg-emerald-100 text-emerald-900":"bg-orange-100 text-orange-900"}`}><span className="size-2 rounded-full bg-current" aria-hidden="true"/>{user.is_active?"Active":"Disabled"}</span></td>
     <td className="px-3 py-2.5">{locked?"All applications":<select className={`${control} max-w-44`} aria-label={`Project for ${user.username}`} disabled={busy} value={project} onChange={event=>setProject(event.target.value)}>
       <option value="">Unassigned</option>
-      {projects.filter(item=>item.is_active||String(item.id)===String(user.project_id)).map(item=><option key={item.id} value={item.id}>{item.name}{item.is_active?"":" (Inactive)"}</option>)}
+      {projects.filter(item=>(item.is_active && (!item.approval_status || item.approval_status === "approved")) || item.id === user.project_id).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
       {user.project_id!=null && !projects.some(item=>item.id===user.project_id) && <option value={user.project_id}>Project {user.project_id}</option>}
     </select>}</td>
     <td className="px-3 py-2.5">{locked?<span aria-label="Access is managed by the system">—</span>:<div className="grid justify-items-start gap-1.5"><button type="button" disabled={busy} onClick={save} className="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border border-violet-400/60 px-2.5 text-sm font-bold hover:bg-violet-400/10 disabled:opacity-50"><Save size={15} aria-hidden="true"/> {saving?"Saving…":"Save Access"}</button>

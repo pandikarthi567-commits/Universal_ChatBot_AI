@@ -218,7 +218,7 @@ async function getDynamicSwaggerSpec(projectCode) {
     error.status = 503;
     throw error;
   }
-  const filter = { is_active: true };
+  const filter = { ...require("../services/projectAccess").usableProjects };
   if (projectCode) filter.project_code = projectCode.trim().toUpperCase();
   const projects = await Project.find(filter, { name: 1, project_code: 1, _id: 0 })
     .sort({ name: 1, project_code: 1 }).lean();

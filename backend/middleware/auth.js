@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const { usableProjects } = require("../services/projectAccess");
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET;
@@ -34,7 +35,7 @@ async function authenticateToken(req, res, next) {
             { "auth_config.api_key": token },
             { "auth_config.apiKey": token },
           ],
-          is_active: true,
+          ...usableProjects,
         });
         if (proj) {
           req.user = {
@@ -59,7 +60,7 @@ async function authenticateToken(req, res, next) {
             { "auth_config.bearer_token": apiKey },
             { "auth_config.token": apiKey },
           ],
-          is_active: true,
+          ...usableProjects,
         });
         if (proj) {
           req.user = {

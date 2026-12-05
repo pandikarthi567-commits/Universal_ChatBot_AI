@@ -12,6 +12,7 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import AdminDashboardPage from "./pages/AdminDashboardPage";
 import ApiCheckingPage from "./pages/ApiCheckingPage";
 import AuthPage from "./pages/AuthPage";
+import { ApplicationApprovals, ApplicationStatusPage } from "./pages/ApplicationAccess";
 
 const WORKSPACE_IDLE_MS = 30 * 60 * 1000;
 
@@ -39,6 +40,11 @@ function StudioShell() {
     setActiveView(view);
     setSectionSearch("");
     window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function openProjectChat(projectId) {
+    setCheckerProjectId(projectId);
+    navigate("checker");
   }
 
   useEffect(() => {
@@ -171,12 +177,12 @@ function StudioShell() {
                 activeView === "intelligence"
                   ? <Conversations query={sectionSearch} />
                   : activeView === "models" ? <SystemIntelligence query={sectionSearch} />
+                  : activeView === "approvals" ? <ApplicationApprovals />
                   : <AccountWorkspace view={activeView} onNavigate={navigate} />
               ) : activeView === "projects" ? (
-                <AdminDashboardPage onOpenChecker={projectId => {
-                  setCheckerProjectId(projectId);
-                  navigate("checker");
-                }} />
+                <AdminDashboardPage onOpenChecker={openProjectChat} />
+              ) : activeView === "application-status" ? (
+                <ApplicationStatusPage onOpenChat={openProjectChat} />
               ) : activeView === "profile" ? (
                 <AccountWorkspace view="profile" />
               ) : <ApiCheckingPage initialProjectId={checkerProjectId} />}

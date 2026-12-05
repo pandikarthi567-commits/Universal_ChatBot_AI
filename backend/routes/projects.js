@@ -21,6 +21,7 @@ const {
 
 const { validateResources } = require("../universal/planner");
 const { runDatabase } = require("../universal/database");
+const { usableProjects, projectAccessFilter } = require("../services/projectAccess");
 
 const router = express.Router();
 
@@ -45,10 +46,7 @@ router.get("/", requireWorkspace, async (req, res) => {
 
 // Minimal project catalog for the signed-in chat workspace.
 router.get("/chat-options", authenticateToken, async (req, res) => {
-  const filter = { is_active: true };
-  if (req.user.role !== "super_admin") {
-    filter.$or = [{id:Number(req.user.project_id)||-1}, ...(Number(req.user.user_id)>0?[ownerFilter(req.user)]:[])];
-  }
+  const filter = { ...usableProjects, ...(req.user.role !== "super_admin" ? projectAccessFilter(req.user) : {}) };
   try {
     const projects = await Project.find(filter)
       .select("id name project_code db_access_enabled -_id")
@@ -57,6 +55,68 @@ router.get("/chat-options", authenticateToken, async (req, res) => {
   } catch {
     res.status(500).json({ detail: "Could not load chat applications." });
   }
+});
+
+const statusFields = "id name project_code is_active approval_status reviewed_at review_note owner_user_id updated_at -_id";
+const workspaceAccounts = { role: { $in: ["admin", "client", "user"] }, is_active: true };
+const assignmentFields = "id username full_name email project_id -_id";
+
+router.get("/application-status", requireWorkspace, async (req, res, next) => {
+  try {
+    const projects = await Project.find(projectAccessFilter(req.user)).select(statusFields).sort({ updated_at: -1 }).lean();
+    res.set("Cache-Control", "no-store").json(projects.map(project => ({
+      ...project, owned: project.owner_user_id === req.user.user_id,
+    })));
+  } catch (error) { next(error); }
+});
+
+router.get("/approvals", requireAdmin, async (req, res, next) => {
+  try {
+    const projects = await Project.find().select(`${statusFields} description created_by reviewed_by`).sort({ updated_at: -1 }).lean();
+    const ids = [...new Set(projects.flatMap(project => [project.owner_user_id, project.reviewed_by]).filter(Boolean))];
+    const people = await User.find({ id: { $in: ids } }).select("id username full_name -_id").lean();
+    const names = new Map(people.map(person => [person.id, person.full_name || person.username]));
+    res.set("Cache-Control", "no-store").json(projects.map(project => ({
+      ...project,
+      owner_name: names.get(project.owner_user_id) ?? null,
+      reviewer_name: names.get(project.reviewed_by) ?? null,
+    })));
+  } catch (error) { next(error); }
+});
+
+router.patch("/:id/approval", requireAdmin, async (req, res, next) => {
+  const id = Number(req.params.id);
+  const { status, note = "" } = req.body || {};
+  if (!Number.isSafeInteger(id) || id < 1 || !["approved", "rejected"].includes(status) || typeof note !== "string" || note.length > 500) {
+    return res.status(400).json({ detail: "Invalid application review." });
+  }
+  try {
+    const now = new Date();
+    const project = await Project.findOneAndUpdate({ id }, { $set: {
+      approval_status: status, reviewed_by: req.user.user_id, reviewed_at: now,
+      review_note: note.trim(), updated_at: now,
+    } }, { new: true }).select(statusFields);
+    if (!project) return res.status(404).json({ detail: "Application not found." });
+    res.json(project);
+  } catch (error) { next(error); }
+});
+
+router.get("/:id/assigned-users", requireAdmin, async (req, res, next) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ detail: "Invalid application ID." });
+  try {
+    if (!await Project.exists({ id })) return res.status(404).json({ detail: "Application not found." });
+    const term = String(req.query.search || "").trim().slice(0, 100);
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const filter = term ? { $or: ["username", "full_name", "email"].map(field => ({
+      [field]: { $regex: escaped, $options: "i" },
+    })) } : {};
+    const [assigned, candidates] = await Promise.all([
+      User.find({ ...workspaceAccounts, project_id: id }).select(assignmentFields).sort({ username: 1 }).lean(),
+      User.find({ ...workspaceAccounts, ...filter, project_id: { $ne: id } }).select(assignmentFields).sort({ username: 1 }).limit(50).lean(),
+    ]);
+    res.set("Cache-Control", "no-store").json({ assigned, candidates });
+  } catch (error) { next(error); }
 });
 
 // POST /api/projects/register - Register a project manually
@@ -162,6 +222,7 @@ router.post("/register", requireWorkspace, async (req, res) => {
       metadata: { universal: { resources, website_paths: [] } },
       company_name: "Universal Platform",
       owner_user_id: Number(req.user.user_id),
+      approval_status: "pending",
       created_by: req.user?.username || "admin",
       is_active: true,
     });
@@ -344,6 +405,7 @@ router.post("/analyze", requireWorkspace, async (req, res) => {
           },
           integration_mode: integration_mode || "MODE_B_DIRECT_API",
           owner_user_id: Number(req.user.user_id),
+          approval_status: "pending",
       created_by: req.user?.username || "admin",
           is_active: true,
         });
@@ -616,13 +678,26 @@ router.patch("/:id/status", requireProjectOwner, async (req, res) => {
 router.post("/:id/assign-user", requireAdmin, async (req,res) => {
   try {
     const id = Number(req.params.id);
-    const email = req.body?.email;
-    if (!Number.isSafeInteger(id) || id < 1 || typeof email !== "string" || !email.trim()) return res.status(400).json({detail:"Project ID and user email required"});
-    if (!await Project.exists({id,is_active:true})) return res.status(404).json({detail:"Active project not found"});
-    const user = await User.findOneAndUpdate({email:email.trim().toLowerCase(),role:"client",is_active:true},{$set:{project_id:id}},{new:true}).select("id username email project_id -_id");
-    if (!user) return res.status(404).json({detail:"Active client account not found"});
+    const { user_id, email } = req.body || {};
+    const account = Number.isSafeInteger(user_id) && user_id > 0 ? { id: user_id } :
+      typeof email === "string" && email.trim() ? { email: email.trim().toLowerCase() } : null;
+    if (!Number.isSafeInteger(id) || id < 1 || !account) return res.status(400).json({detail:"Application ID and workspace account required."});
+    if (!await Project.exists({id,...usableProjects})) return res.status(409).json({detail:"Approve and activate the application before assigning it."});
+    const user = await User.findOneAndUpdate({...workspaceAccounts,...account},{$set:{project_id:id}},{new:true}).select(assignmentFields);
+    if (!user) return res.status(404).json({detail:"Active workspace account not found."});
     return res.json(user);
   } catch (err) { return res.status(500).json({detail:"Could not assign user"}); }
+});
+
+router.delete("/:id/assigned-users/:userId", requireAdmin, async (req, res, next) => {
+  const id = Number(req.params.id), userId = Number(req.params.userId);
+  if (![id, userId].every(value => Number.isSafeInteger(value) && value > 0)) {
+    return res.status(400).json({ detail: "Invalid application or user ID." });
+  }
+  try {
+    await User.updateOne({ ...workspaceAccounts, id: userId, project_id: id }, { $set: { project_id: null } });
+    res.status(204).end();
+  } catch (error) { next(error); }
 });
 
 // DELETE /api/projects/:id

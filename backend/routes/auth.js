@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const AuditLog = require("../models/AuditLog");
 const { getNextSequence } = require("../models/Counter");
+const { usableProjects } = require("../services/projectAccess");
 const { JWT_SECRET, JWT_REFRESH_SECRET, authenticateToken, requireAdmin } = require("../middleware/auth");
 
 const router = express.Router();
@@ -214,7 +215,7 @@ router.get("/system-overview", requireAdmin, async (req,res) => {
     const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
     const [users,projects,counts] = await Promise.all([
       User.find({}).select(profileFields).sort({id:1}).skip((page-1)*200).limit(200).lean(),
-      Project.find({}).select("id name project_code description is_active owner_user_id created_by created_at -_id").sort({id:1}).lean(),
+      Project.find({}).select("id name project_code description is_active approval_status owner_user_id created_by created_at -_id").sort({id:1}).lean(),
       Promise.all([User.countDocuments(),User.countDocuments({is_active:true}),Project.countDocuments(),require("../models/Endpoint").countDocuments(),require("../models/Intent").countDocuments(),require("../models/ProjectKnowledge").countDocuments(),require("../models/Conversation").countDocuments()])
     ]);
     const [admins,clients,usage]=await Promise.all([User.countDocuments({role:'admin'}),User.countDocuments({role:{$in:['client','user']}}),require('../models/ChatMessage').aggregate([{$group:{_id:'$project_id',messages:{$sum:1},questions:{$sum:{$cond:[{$eq:['$role','user']},1,0]}},last_activity:{$max:'$created_at'}}}])]);
@@ -244,8 +245,11 @@ router.patch("/users/:id/access", requireAdmin, async (req,res)=>{
   try {
     const id=Number(req.params.id), {role,project_id}=req.body || {};
     if (!Number.isSafeInteger(id)||id<1||!["admin","client"].includes(role)||!(project_id===null||Number.isSafeInteger(project_id)&&project_id>0)) return res.status(400).json({detail:"Invalid access settings"});
-    if(project_id!==null&&!await require("../models/Project").exists({id:project_id,is_active:true})) return res.status(400).json({detail:"Select an active project"});
-    const user=await User.findOneAndUpdate({id,role:{$in:["admin","client","user"]}},{$set:{role,project_id}},{new:true}).select(profileFields);
+    const account = { id, role: { $in: ["admin","client","user"] } };
+    const unavailable = project_id !== null && !await require("../models/Project").exists({ id: project_id, ...usableProjects });
+    // Allow a role change on an existing assignment while a rejected application is under review.
+    const user=await User.findOneAndUpdate(unavailable ? {...account, project_id} : account,{$set:{role,project_id}},{new:true}).select(profileFields);
+    if(!user && unavailable) return res.status(400).json({detail:"Select an approved, active application"});
     if(!user) return res.status(404).json({detail:"Editable account not found"});
     res.json(user);
   } catch {res.status(500).json({detail:"Could not update user access"});}

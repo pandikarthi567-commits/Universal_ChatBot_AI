@@ -5,6 +5,7 @@ const Project = require('../models/Project');
 const Endpoint = require('../models/Endpoint');
 const { authenticateToken, requireAdmin, requireProjectOwner, canChat } = require('../middleware/auth');
 const { answerQuestion } = require('./engine');
+const { usableProjects } = require('../services/projectAccess');
 const { validateResources } = require('./planner');
 const { approvedUrl } = require('./sources');
 const { getProviderHealth } = require('../services/aiProviderManager');
@@ -46,7 +47,7 @@ async function ask(req, res) {
     const filter = code ? { project_code: code.toUpperCase() } : { id };
     if (!code && !Number.isSafeInteger(id)) return res.status(400).json({ detail: 'Explicit project required' });
 
-    const project = await Project.findOne({ ...filter, is_active: true });
+    const project = await Project.findOne({ ...filter, ...usableProjects });
     if (!project) return res.status(404).json({ detail: 'Active project not found' });
 
     if (!canChat(req.user,project)) {
@@ -95,7 +96,7 @@ async function streamAsk(req, res) {
   const id = Number(b.project_id || req.user.project_id);
   const filter = code ? { project_code: String(code).toUpperCase() } : { id };
 
-  const project = await Project.findOne({ ...filter, is_active: true });
+  const project = await Project.findOne({ ...filter, ...usableProjects });
   if (!project) {
     return res.status(404).json({ detail: 'Active project not found' });
   }
@@ -151,7 +152,7 @@ async function authenticateProjectKey(req, res, next) {
   try {
     const project = await Project.findOne({
       project_code: req.params.projectCode.toUpperCase(),
-      is_active: true,
+      ...usableProjects,
       $or: [{ 'auth_config.api_key': key }, { 'auth_config.apiKey': key }],
     }, { id: 1, name: 1, project_code: 1 });
     if (!project) return res.status(401).json({ detail: 'Invalid API key or inactive project' });

@@ -1,0 +1,190 @@
+import { useEffect, useState } from "react";
+import { apiRequest } from "../api/httpClient";
+
+const field = "min-h-10 w-full rounded-xl border border-indigo-300/60 bg-charcoal-900 px-3 py-2 text-sm";
+
+export function applicationStatus(project) {
+  if (project.approval_status === "pending") return "Pending approval";
+  if (project.approval_status === "rejected") return "Rejected";
+  return project.is_active ? "Approved" : "Inactive";
+}
+
+export function ApplicationStatusBadge({ project }) {
+  const status = applicationStatus(project);
+  const tone = {
+    Approved: "bg-emerald-100 text-emerald-900",
+    Rejected: "bg-rose-100 text-rose-900",
+    "Pending approval": "bg-amber-100 text-amber-900",
+    Inactive: "bg-slate-200 text-slate-700",
+  }[status];
+  return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${tone}`}>{status}</span>;
+}
+
+export function ApplicationStatusPage({ onOpenChat }) {
+  const [projects, setProjects] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const request = new AbortController();
+    apiRequest("/api/projects/application-status", { signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) setProjects(data); })
+      .catch(failure => { if (!request.signal.aborted) setError(failure.message); });
+    return () => request.abort();
+  }, []);
+
+  return <main className="control-content">
+    <section className="control-panel space-y-4">
+      <h2 className="text-xl font-extrabold">Application Status</h2>
+      {error && <p role="alert" className="text-rose-700">{error}</p>}
+      {!projects && !error && <p role="status">Loading applications…</p>}
+      {projects?.length === 0 && <p>No applications created or assigned yet.</p>}
+      <div className="grid gap-4 md:grid-cols-2">
+        {projects?.map(project => <article key={project.id} className="space-y-3 rounded-2xl border border-indigo-300/40 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0"><h3 className="break-words font-bold">{project.name}</h3><p className="text-sm text-steel-400">{project.project_code} · {project.owned ? "Owned by you" : "Assigned to you"}</p></div>
+            <ApplicationStatusBadge project={project} />
+          </div>
+          {project.review_note && <p className="break-words text-sm">{project.review_note}</p>}
+          {project.reviewed_at && <p className="text-xs text-steel-400">Reviewed {new Date(project.reviewed_at).toLocaleString()}</p>}
+          {applicationStatus(project) === "Approved" && <button type="button" className="studio-secondary" onClick={() => onOpenChat(project.id)}>Open chat</button>}
+        </article>)}
+      </div>
+    </section>
+  </main>;
+}
+
+export function ApplicationApprovals() {
+  const [projects, setProjects] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const request = new AbortController();
+    apiRequest("/api/projects/approvals", { signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) { setProjects(data); setError(""); } })
+      .catch(failure => { if (!request.signal.aborted) setError(failure.message); });
+    return () => request.abort();
+  }, [revision]);
+
+  const project = projects?.find(item => item.id === selected) ?? projects?.find(item => item.approval_status === "pending") ?? projects?.[0];
+  return <main className="control-content space-y-4">
+    <section className="control-panel space-y-3">
+      <h2 className="text-xl font-extrabold">Application Approvals</h2>
+      {error && <p role="alert" className="text-rose-700">{error}</p>}
+      {!projects && !error && <p role="status">Loading applications…</p>}
+      {projects?.length === 0 && <p>No applications to review.</p>}
+      {project && <label className="block space-y-1 text-sm font-semibold">
+        Application
+        <select className={field} value={project.id} onChange={event => setSelected(Number(event.target.value))}>
+          {projects.map(item => <option key={item.id} value={item.id}>{item.name} ({item.project_code}) · {applicationStatus(item)}</option>)}
+        </select>
+      </label>}
+    </section>
+    {project && <ApplicationReview key={project.id} project={project} onReviewed={() => {
+      setSelected(project.id);
+      setRevision(value => value + 1);
+    }} />}
+  </main>;
+}
+
+function accountName(user) {
+  return user.full_name && user.full_name !== user.username ? `${user.full_name} (@${user.username})` : user.username;
+}
+
+function ApplicationReview({ project, onReviewed }) {
+  const [note, setNote] = useState(project.review_note || "");
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const [accounts, setAccounts] = useState(null);
+  const [selectedUser, setSelectedUser] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [accountError, setAccountError] = useState("");
+  const url = `/api/projects/${project.id}`;
+  const canAssign = applicationStatus(project) === "Approved";
+
+  useEffect(() => {
+    const request = new AbortController();
+    setAccounts(null);
+    setAccountError("");
+    setSelectedUser("");
+    apiRequest(`${url}/assigned-users?search=${encodeURIComponent(query)}`, { signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) setAccounts(data); })
+      .catch(failure => { if (!request.signal.aborted) setAccountError(failure.message); });
+    return () => request.abort();
+  }, [url, query, revision]);
+
+  async function save(path, options, success) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await apiRequest(`${url}${path}`, options);
+      setMessage(success);
+      if (path === "/approval") onReviewed();
+      else setRevision(value => value + 1);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function review(status) {
+    save("/approval", { method: "PATCH", body: { status, note } }, status === "approved" ? "Application approved." : "Application rejected.");
+  }
+
+  function assign(event) {
+    event.preventDefault();
+    const user = accounts?.candidates.find(candidate => String(candidate.id) === selectedUser);
+    if (!user) return;
+    if (user.project_id != null && !window.confirm(`Replace ${user.full_name || user.username}’s existing application assignment?`)) return;
+    save("/assign-user", { method: "POST", body: { user_id: user.id } }, "Application assigned.");
+  }
+
+  return <section className="control-panel space-y-5" aria-label="Application approval and assignment">
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3"><h3 className="text-lg font-bold">{project.name}</h3><ApplicationStatusBadge project={project} /></div>
+      <p className="text-sm text-steel-400">Owner: {project.owner_name || project.created_by || "Unassigned"}</p>
+      {project.description && <p className="break-words text-sm">{project.description}</p>}
+      {project.reviewed_at && <p className="text-sm text-steel-400">Reviewed {new Date(project.reviewed_at).toLocaleString()}{project.reviewer_name && ` by ${project.reviewer_name}`}</p>}
+    </div>
+    <label className="block space-y-1 text-sm font-semibold">Review note <span className="font-normal text-steel-400">(optional, visible to the user)</span>
+      <textarea className={field} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />
+    </label>
+    <div className="flex flex-wrap gap-2">
+      <button className="studio-primary" type="button" disabled={busy} onClick={() => review("approved")}>Approve application</button>
+      <button className="studio-secondary" type="button" disabled={busy} onClick={() => review("rejected")}>Reject application</button>
+    </div>
+    <div className="space-y-3 border-t border-indigo-300/30 pt-4">
+      <h4 className="font-bold">Assigned users</h4>
+      {accountError && <p role="alert" className="text-rose-700">{accountError}</p>}
+      {!accounts && !accountError && <p role="status">Loading users…</p>}
+      {accounts?.assigned.length === 0 && <p className="text-sm text-steel-400">No users assigned.</p>}
+      {accounts?.assigned.map(user => <div key={user.id} className="flex flex-wrap items-center justify-between gap-2">
+        <p className="break-all text-sm">{accountName(user)} <span className="text-steel-400">· {user.email}</span></p>
+        <button className="studio-secondary" type="button" disabled={busy} aria-label={`Remove assignment for ${user.username}`} onClick={() => save(`/assigned-users/${user.id}`, { method: "DELETE" }, "Assignment removed.")}>Remove</button>
+      </div>)}
+      {canAssign ? <>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); }}>
+          <label className="flex-1 text-sm font-semibold">Find a workspace user
+            <input className={field} type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name, username, or email" />
+          </label>
+          <button className="studio-secondary" type="submit">Search</button>
+        </form>
+        {accounts && <form className="flex flex-wrap items-end gap-2" onSubmit={assign}>
+          <label className="min-w-0 flex-1 text-sm font-semibold">User to assign
+            <select className={field} value={selectedUser} onChange={event => setSelectedUser(event.target.value)}>
+              <option value="">{accounts.candidates.length ? "Select a user" : "No matching workspace users"}</option>
+              {accounts.candidates.map(user => <option key={user.id} value={user.id}>{accountName(user)} · {user.email}</option>)}
+            </select>
+          </label>
+          <button className="studio-primary" type="submit" disabled={busy || !selectedUser}>Assign application</button>
+        </form>}
+      </> : <p className="text-sm text-steel-400">An application must be approved and active before you can assign users.</p>}
+    </div>
+    {error && <p role="alert" className="text-rose-700">{error}</p>}
+    {message && <p role="status">{message}</p>}
+  </section>;
+}

@@ -57,14 +57,12 @@ import { createEndpoint, deleteEndpoint } from "../api/endpointsApi";
 import { createIntent, deleteIntent } from "../api/intentsApi";
 import {
   approveEndpointApi,
-  assignProjectUser,
   deleteProject,
   deleteProjectKnowledge,
   getProjectAnalysis,
   getProjectDetail,
   getProjectKnowledge,
   listProjects,
-  patchProjectStatus,
   reanalyzeProjectApi,
   registerProject,
   testProjectConnection,
@@ -81,6 +79,7 @@ import MagnetButton from "../components/reactbits/MagnetButton";
 import SplitText from "../components/reactbits/SplitText";
 import SpotlightCard from "../components/reactbits/SpotlightCard";
 import { useAuth } from "../context/AuthContext";
+import { ApplicationStatusBadge, applicationStatus } from "./ApplicationAccess";
 
 export default function AdminDashboardPage({ onOpenChecker }) {
   const { auth } = useAuth();
@@ -187,14 +186,6 @@ export default function AdminDashboardPage({ onOpenChecker }) {
     return () => { detailRequest.current++; };
   }, [inspectorOpen, selectedId, loadDetail]);
 
-  const handleAssignUser = async () => {
-    if (!detail || deletingProject || loadingDetail || detail.id !== selectedId) return;
-    const email = window.prompt(`Assign an existing client to ${detail.name}. Enter the registered email:`);
-    if (!email?.trim()) return;
-    if (!window.confirm(`Assign ${email.trim()} to ${detail.name}? This replaces any previous project assignment.`)) return;
-    try { await assignProjectUser(detail.id,email.trim()); window.alert("Application assigned. The user should sign out and sign in again."); }
-    catch(err) { setBannerError(err.message || "Could not assign user."); }
-  };
   const handleDeleteProject = async () => {
     if (!detail || deletingProject || loadingDetail || detail.id !== selectedId) return;
     const target = detail;
@@ -306,10 +297,10 @@ export default function AdminDashboardPage({ onOpenChecker }) {
   };
 
   const query = search.trim().toLowerCase();
-  const activeCount = projects.filter(project => project.is_active).length;
-  const inactiveCount = projects.length - activeCount;
+  const activeCount = projects.filter(project => applicationStatus(project) === "Approved").length;
+  const unavailableCount = projects.length - activeCount;
   const filteredProjects = projects.filter(project =>
-    (statusFilter === "all" || Boolean(project.is_active) === (statusFilter === "active")) &&
+    (statusFilter === "all" || applicationStatus(project) === statusFilter) &&
     [project.name, project.project_code].some(value => value?.toLowerCase().includes(query))
   );
 
@@ -344,7 +335,7 @@ export default function AdminDashboardPage({ onOpenChecker }) {
       )}
 
       <div className="command-banner">
-        <CommandHero eyebrow="APPLICATION MANAGEMENT" title={<>Your <span>Application</span> Command Center</>} subtitle="Register applications, manage data sources, and control your project chatbot interactions.">
+        <CommandHero eyebrow="APPLICATION MANAGEMENT" title={<>Your <span>Application</span> Command Center</>} subtitle="Register applications and configure data sources. New applications need Super Admin approval before chat is available.">
           <button type="button" onClick={openRegistration}><Plus size={16}/> Register Application</button>
           <button type="button" onClick={()=>setAnalyzerModalOpen(true)}><Wand2 size={16}/> Auto-Analyze Application</button>
         </CommandHero>
@@ -352,9 +343,9 @@ export default function AdminDashboardPage({ onOpenChecker }) {
 
       {!loadingList && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1.45fr]" aria-label="Application statistics">
         {[
-          ["Applications",projects.length,Layers,"bg-sky-500/10","bg-sky-200 text-blue-800",`${activeCount} active · ${inactiveCount} inactive`],
+          ["Applications",projects.length,Layers,"bg-sky-500/10","bg-sky-200 text-blue-800",`${activeCount} available for chat`],
           ["Active Applications",activeCount,CheckCircle2,"bg-violet-500/10","bg-violet-200 text-violet-800","Share of all applications"],
-          ["Inactive Applications",inactiveCount,XCircle,"bg-orange-500/10","bg-orange-100 text-orange-800","Share of all applications"]
+          ["Unavailable for Chat",unavailableCount,XCircle,"bg-orange-500/10","bg-orange-100 text-orange-800","Pending, rejected, or inactive"]
         ].map(([label,value,Icon,tone,iconTone,caption],index)=>{
           const share=projects.length?Math.round((index===0?activeCount:value)/projects.length*100):0;
           return <LandingCard as="article" key={label} className={`flex min-h-28 flex-col justify-between gap-4 rounded-2xl border border-indigo-300/40 p-4 shadow-md ${tone}`}>
@@ -373,7 +364,7 @@ export default function AdminDashboardPage({ onOpenChecker }) {
             </div>
           </LandingCard>;
         })}
-        <DistributionChart title="Application Status" items={[{label:"Active",value:activeCount,color:"#00a972"},{label:"Inactive",value:inactiveCount,color:"#8995b8"}]}/>
+        <DistributionChart title="Application Status" items={[{label:"Available",value:activeCount,color:"#00a972"},{label:"Unavailable",value:unavailableCount,color:"#8995b8"}]}/>
       </section>}
 
       <section className="control-panel" aria-labelledby="registered-applications">
@@ -386,7 +377,7 @@ export default function AdminDashboardPage({ onOpenChecker }) {
             <label className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-indigo-300/60 bg-charcoal-900 px-3 lg:min-w-64">
               <Search size={16} aria-hidden="true"/><input type="search" aria-label="Filter registered applications" placeholder="Filter registered applications…" value={search} onChange={event=>setSearch(event.target.value)} className="w-full min-w-0 bg-transparent text-sm"/>
             </label>
-            <select aria-label="Filter by application status" value={statusFilter} onChange={event=>setStatusFilter(event.target.value)} className="min-h-10 rounded-xl border border-indigo-300/60 bg-charcoal-900 px-2 text-sm"><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+            <select aria-label="Filter by application status" value={statusFilter} onChange={event=>setStatusFilter(event.target.value)} className="min-h-10 rounded-xl border border-indigo-300/60 bg-charcoal-900 px-2 text-sm"><option value="all">All statuses</option>{["Pending approval", "Approved", "Rejected", "Inactive"].map(status => <option key={status}>{status}</option>)}</select>
             <button type="button" onClick={openRegistration} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-700 px-3 text-sm font-bold text-white"><Plus size={17}/> Add Application</button>
           </div>
         </header>
@@ -405,10 +396,10 @@ export default function AdminDashboardPage({ onOpenChecker }) {
                     <div><span className="block break-words font-bold">{project.name}</span><span className="text-xs font-medium text-steel-400">{project.project_code}</span></div>
                   </div></th>
                   <td className="px-3 py-2"><span className="rounded-full bg-indigo-100 px-2 py-1 text-xs font-bold text-indigo-900">{type}</span></td>
-                  <td className="px-3 py-2"><span className={`rounded-full px-2 py-1 text-xs font-bold ${project.is_active?"bg-emerald-100 text-emerald-900":"bg-slate-200 text-slate-700"}`}>{project.is_active?"Active":"Inactive"}</span></td>
+                  <td className="px-3 py-2"><ApplicationStatusBadge project={project} /></td>
                   <td className="whitespace-nowrap px-3 py-2">{project.updated_at ? new Date(project.updated_at).toLocaleString() : "—"}</td>
                   <td className="px-3 py-2"><div className="flex gap-1.5">
-                    <button type="button" className={rowAction} disabled={!project.is_active || deletingProject} aria-label={`Open chat for ${project.name}`} title="Open Chat Workspace" onClick={()=>onOpenChecker(project.id)}><MessagesSquare size={17}/></button>
+                    <button type="button" className={rowAction} disabled={applicationStatus(project) !== "Approved" || deletingProject} aria-label={`Open chat for ${project.name}`} title="Open Chat Workspace" onClick={()=>onOpenChecker(project.id)}><MessagesSquare size={17}/></button>
                     <button type="button" className={rowAction} disabled={deletingProject} aria-label={`Edit ${project.name}`} title="Edit application" onClick={()=>editApplication(project.id)}><Edit3 size={17}/></button>
                     <button type="button" className={rowAction} disabled={deletingProject} aria-label={`Manage ${project.name}`} aria-controls="application-details" aria-expanded={inspectorOpen && project.id===selectedId} title="Manage application" onClick={()=>{setInspectorOpen(!inspectorOpen || selectedId!==project.id);setSelectedId(project.id);}}><MoreHorizontal size={18}/></button>
                   </div></td>
@@ -436,6 +427,7 @@ export default function AdminDashboardPage({ onOpenChecker }) {
                     <div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <h2 className="font-display text-xl font-bold text-ink">{detail.name}</h2>
+                        <ApplicationStatusBadge project={detail} />
                         <span className="rounded-lg border border-coral-500/30 bg-coral-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-coral-300">
                           {detail.project_code}
                         </span>
@@ -468,8 +460,10 @@ export default function AdminDashboardPage({ onOpenChecker }) {
                       </MagnetButton>
 
                       <button
+                        type="button"
+                        disabled={applicationStatus(detail) !== "Approved"}
                         onClick={() => onOpenChecker(detail.id)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-steel-500/40 bg-steel-500/15 px-3 py-1.5 text-xs font-semibold text-steel-300 hover:bg-steel-500/25 hover:text-ink"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-steel-500/40 bg-steel-500/15 px-3 py-1.5 text-xs font-semibold text-steel-300 hover:bg-steel-500/25 hover:text-ink disabled:opacity-50"
                       >
                         <Terminal className="h-3.5 w-3.5 text-coral-400" /> Open Chat Studio
                       </button>

@@ -12,6 +12,7 @@ test('Swagger lists only active projects and removes deleted projects on the nex
   let records = [{ name: 'Catalog', project_code: 'CATALOG' }];
   t.mock.method(Project, 'find', (filter, projection) => {
     assert.equal(filter.is_active, true);
+    assert.deepEqual(filter.approval_status, { $in: [null, "approved"] });
     assert.deepEqual(projection, { name: 1, project_code: 1, _id: 0 });
     return { sort: () => ({ lean: async () => records.filter(item => !filter.project_code || item.project_code === filter.project_code) }) };
   });
@@ -54,6 +55,7 @@ test('project API key verification requires a matching active project key', asyn
   let active = true;
   t.mock.method(Project, 'findOne', async filter => {
     assert.equal(filter.is_active, true);
+    assert.deepEqual(filter.approval_status, { $in: [null, "approved"] });
     const key = filter.$or[0]['auth_config.api_key'];
     return active && filter.project_code === 'CATALOG' && key === 'fixture-key'
       ? { id: 4, name: 'Catalog', project_code: 'CATALOG' } : null;

@@ -16,6 +16,10 @@ const projectSchema = new mongoose.Schema(
     owner_user_id: { type: Number, default: null, index: true },
     created_by: { type: String, default: null },
     is_active: { type: Boolean, default: true },
+    approval_status: { type: String, enum: ["pending", "approved", "rejected"] },
+    reviewed_by: { type: Number },
+    reviewed_at: { type: Date },
+    review_note: { type: String, maxlength: 500 },
 
     // Universal Chatbot Platform Extensions
     integration_mode: {

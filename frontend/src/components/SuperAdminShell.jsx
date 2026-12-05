@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { LayoutGroup, motion } from "framer-motion";
-import { BarChart3, Bot, BrainCircuit, ExternalLink, FolderKanban, House, LogOut, Menu, MessagesSquare, Search, Settings, X } from "lucide-react";
+import { BarChart3, Bot, BrainCircuit, ClipboardCheck, ExternalLink, FolderKanban, House, LogOut, Menu, MessagesSquare, Search, Settings, X } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import "./SuperAdminShell.css";
 
@@ -12,11 +12,13 @@ const platformItems = [
   { id: "models", label: "AI Models", icon: BrainCircuit },
   { id: "intelligence", label: "Conversations", icon: MessagesSquare },
   { id: "projects", label: "Projects", icon: FolderKanban },
+  { id: "approvals", label: "Application Approvals", icon: ClipboardCheck },
   { id: "profile", label: "Settings", icon: Settings },
 ];
 
 const applicationItems = [
   { id: "projects", label: "Applications", icon: FolderKanban },
+  { id: "application-status", label: "Application Status", icon: ClipboardCheck },
   { id: "checker", label: "Chat workspace", icon: MessagesSquare },
   { id: "profile", label: "Settings", icon: Settings },
 ];

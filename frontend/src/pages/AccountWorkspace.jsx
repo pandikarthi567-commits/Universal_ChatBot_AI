@@ -6,6 +6,7 @@ import {FolderKanban,UserCircle,ArrowRight,BarChart3,CalendarDays,Layers,Message
 import {apiRequest} from "../api/httpClient";
 import {useAuth} from "../context/AuthContext";
 import {deleteProject,listChatProjects} from "../api/projectsApi";
+import { ApplicationStatusBadge, applicationStatus } from "./ApplicationAccess";
 
 export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
   const {auth}=useAuth();
@@ -153,11 +154,9 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
             <div className="min-w-0 sm:border-l sm:border-indigo-400/25 sm:pl-5">
               <div className="flex flex-wrap items-center gap-2 sm:gap-4">
                 <h3 className="break-all text-2xl font-black tracking-tight lg:text-4xl">{project.name}</h3>
-                <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-bold ${project.is_active?"bg-emerald-100 text-emerald-800":"bg-slate-200 text-slate-700"}`}>
-                  <span className="size-2 rounded-full bg-current" aria-hidden="true"/>{project.is_active?"Live":"Inactive"}
-                </span>
+                <ApplicationStatusBadge project={project} />
               </div>
-              <p className="mt-1 break-all text-sm font-medium text-steel-400">{project.project_code} · {project.is_active?"Active":"Inactive"}</p>
+              <p className="mt-1 break-all text-sm font-medium text-steel-400">{project.project_code}</p>
               <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
                 <span className="flex items-center gap-2"><UserCircle size={18} className="shrink-0"/> Owner ID: {project.owner_user_id||"Unassigned"}</span>
                 <span className="flex min-w-0 items-center gap-2"><Layers size={18} className="shrink-0"/> <span className="break-all">Original creator: {project.created_by||"Unknown"}</span></span>
@@ -193,7 +192,7 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
           {panel==="details" && <ProjectDetailFields fields={[
             ["Project name",project.name],
             ["Project code",project.project_code],
-            ["Status",project.is_active?"Active":"Inactive"],
+            ["Status",applicationStatus(project)],
             ["Owner ID",project.owner_user_id||"Unassigned"],
             ["Original creator",project.created_by||"Unknown"],
             ["Created",project.created_at?new Date(project.created_at).toLocaleDateString():"Unknown"],
@@ -210,7 +209,7 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
           {panel==="settings" && <>
             <ProjectDetailFields fields={[
               ["Project code",project.project_code],
-              ["Configured status",project.is_active?"Active":"Inactive"],
+              ["Configured status",applicationStatus(project)],
               ["Current owner ID",project.owner_user_id||"Unassigned"]
             ]}/>
             <button type="button" disabled={saving || deleting} onClick={removeProject} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-rose-300 bg-rose-100 px-4 py-2 text-sm font-bold text-rose-800 hover:bg-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-500 disabled:opacity-50">
