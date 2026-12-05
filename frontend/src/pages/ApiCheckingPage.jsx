@@ -1,3 +1,4 @@
+import { useWorkspaceRefresh } from "../context/WorkspaceRefresh";
 import StudioLoader from "../components/StudioLoader";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Bot, Braces, Download, ChevronRight, Layers, LayoutGrid, MessageSquare, Plus, Send, User, Zap } from "lucide-react";
@@ -34,6 +35,7 @@ function newSessionId() {
 }
 
 export default function ApiCheckingPage({ initialProjectId }) {
+  const { revision: pageRevision } = useWorkspaceRefresh();
   const [projectId, setProjectId] = useState(initialProjectId ? String(initialProjectId) : "");
   const [projects, setProjects] = useState([]);
   const [question, setQuestion] = useState("");
@@ -48,15 +50,20 @@ export default function ApiCheckingPage({ initialProjectId }) {
   const [error, setError] = useState("");
   const [showInspector, setShowInspector] = useState(false);
   const [quickPanel,setQuickPanel]=useState("");
+  const listedProjects = useRef(false);
   const log=useRef(null);
   const composer = useRef(null);
 
   useEffect(() => {
     let current = true;
+    setError("");
     listChatProjects().then(({ data }) => {
       if (!current) return;
+      const initialLoad = !listedProjects.current;
+      listedProjects.current = true;
       setProjects(data);
-      setProjectId(previous => data.some(project => String(project.id) === previous) ? previous : String(data[0]?.id ?? ""));
+      setProjectId(previous => data.some(project => String(project.id) === previous) ? previous :
+        initialLoad ? String(data[0]?.id ?? "") : "");
       setLoadState("ready");
     }).catch(failure => {
       if (current) {
@@ -65,7 +72,7 @@ export default function ApiCheckingPage({ initialProjectId }) {
       }
     });
     return () => { current = false; };
-  }, []);
+  }, [pageRevision]);
 
   useEffect(() => {
     if(log.current) log.current.scrollTop=log.current.scrollHeight;
@@ -156,7 +163,7 @@ export default function ApiCheckingPage({ initialProjectId }) {
             <label htmlFor="chat-application" className="mb-3 flex items-center gap-2.5 text-base font-extrabold"><span className="grid size-9 place-items-center rounded-xl bg-indigo-500 text-white"><Layers size={19}/></span> Select Application</label>
             <select id="chat-application" value={projectId} disabled={pending || loadState !== "ready" || !projects.length} className="min-h-11 w-full rounded-xl border border-indigo-300/60 bg-charcoal-900 px-3 text-sm font-semibold shadow-sm"
               onChange={event => { setProjectId(event.target.value); newConversation(); }}>
-              {!projects.length && <option value="">{loadState === "loading" ? "Loading applications…" : "No application available"}</option>}
+              {!projectId && <option value="">{loadState === "loading" ? "Loading applications…" : projects.length ? "Select an application" : "No application available"}</option>}
               {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </section>

@@ -1,5 +1,6 @@
+import { useWorkspaceRefresh } from "../context/WorkspaceRefresh";
 import { useEffect, useState } from "react";
-import { BookOpen, BrainCircuit, Cloud, Code2, Cpu, Eye, ImageIcon, Languages, Layers, Monitor, RefreshCw, Settings } from "lucide-react";
+import { BookOpen, BrainCircuit, Cloud, Code2, Cpu, Eye, ImageIcon, Languages, Layers, Monitor, Settings } from "lucide-react";
 import { apiRequest } from "../api/httpClient";
 
 const categories = [
@@ -40,17 +41,17 @@ export default function SystemIntelligence({ query = "" }) {
   const [category,setCategory]=useState("all");
   const [expanded,setExpanded]=useState(null);
   const [diagnostics,setDiagnostics]=useState(null);
-  const [revision,setRevision]=useState(0);
+  const { revision: pageRevision } = useWorkspaceRefresh();
 
   useEffect(()=>{
     const controller=new AbortController();
     apiRequest("/api/auth/ai-diagnostics",{silent:true,signal:controller.signal})
-      .then(({data})=>{if(!controller.signal.aborted) setDiagnostics({revision,data});})
-      .catch(error=>{if(!controller.signal.aborted) setDiagnostics({revision,error:error.message});});
+      .then(({data})=>{if(!controller.signal.aborted) setDiagnostics({data});})
+      .catch(error=>{if(!controller.signal.aborted) setDiagnostics({error:error.message});});
     return ()=>controller.abort();
-  },[revision]);
+  },[pageRevision]);
 
-  const current=diagnostics?.revision===revision ? diagnostics : null;
+  const current=diagnostics;
   const data=current?.data;
   const cards=components.map(component=>({
     ...component,
@@ -76,7 +77,7 @@ export default function SystemIntelligence({ query = "" }) {
         </button>)}
       </div>
       <div className="flex flex-wrap gap-2">
-      <button type="button" className={`${pill} bg-charcoal-900/65 disabled:opacity-50`} disabled={!current} onClick={()=>setRevision(value=>value+1)}><RefreshCw size={16} aria-hidden="true"/>{current?"Refresh":"Checking…"}</button>
+
       </div>
     </div>
 

@@ -84,7 +84,7 @@ export async function apiRequest(path, options = {}) {
   // Health polling and automatic refresh must never flash the workspace loader.
   // Streaming has its own in-chat progress indicator after response headers arrive.
   const silent = options.silent || path === "/health" || path === "/api/auth/refresh";
-  const finish = silent ? () => {} : beginRequest();
+  const finish = beginRequest(silent);
   try {
     return await executeRequest(path, options);
   } finally {

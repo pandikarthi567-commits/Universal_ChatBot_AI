@@ -1,3 +1,4 @@
+import { useWorkspaceRefresh } from "../context/WorkspaceRefresh";
 import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, ClipboardCheck, Database, FileText } from "lucide-react";
@@ -135,15 +136,21 @@ function ApplicationStatusCard({ project, initiallyExpanded, onOpenChat }) {
 }
 
 export function ApplicationStatusPage({ onOpenChat }) {
+  const { revision: pageRevision } = useWorkspaceRefresh();
   const [projects, setProjects] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => {
     const request = new AbortController();
     apiRequest("/api/projects/application-status", { signal: request.signal })
-      .then(({ data }) => { if (!request.signal.aborted) setProjects(data); })
+      .then(({ data }) => {
+        if (!request.signal.aborted) {
+          setProjects(data);
+          setError("");
+        }
+      })
       .catch(failure => { if (!request.signal.aborted) setError(failure.message); });
     return () => request.abort();
-  }, []);
+  }, [pageRevision]);
 
   return <main className="control-content">
     <section className="control-panel space-y-4">
@@ -159,6 +166,7 @@ export function ApplicationStatusPage({ onOpenChat }) {
 }
 
 export function ApplicationApprovals() {
+  const { revision: pageRevision } = useWorkspaceRefresh();
   const [projects, setProjects] = useState(null);
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
@@ -169,7 +177,7 @@ export function ApplicationApprovals() {
       .then(({ data }) => { if (!request.signal.aborted) { setProjects(data); setError(""); } })
       .catch(failure => { if (!request.signal.aborted) setError(failure.message); });
     return () => request.abort();
-  }, [revision]);
+  }, [revision, pageRevision]);
 
   const project = projects?.find(item => item.id === selected) ?? projects?.find(item => item.approval_status === "pending") ?? projects?.[0];
   return <main className="control-content space-y-4">
@@ -197,6 +205,7 @@ function accountName(user) {
 }
 
 function ApplicationReview({ project, onReviewed }) {
+  const { revision: pageRevision } = useWorkspaceRefresh();
   const confirm = useConfirmation();
   const reducedMotion = useReducedMotion();
   const [note, setNote] = useState(project.review_note || "");
@@ -216,14 +225,16 @@ function ApplicationReview({ project, onReviewed }) {
 
   useEffect(() => {
     const request = new AbortController();
-    setAccounts(null);
     setAccountError("");
-    setSelectedUsers([]);
     apiRequest(`${url}/assigned-users?search=${encodeURIComponent(query)}`, { signal: request.signal })
-      .then(({ data }) => { if (!request.signal.aborted) setAccounts(data); })
+      .then(({ data }) => {
+        if (request.signal.aborted) return;
+        setAccounts(data);
+        setSelectedUsers(users => users.filter(id => data.candidates.some(candidate => candidate.id === id)));
+      })
       .catch(failure => { if (!request.signal.aborted) setAccountError(failure.message); });
     return () => request.abort();
-  }, [url, query, revision]);
+  }, [url, query, revision, pageRevision]);
 
   async function save(path, options, success) {
     setBusy(true);
@@ -287,7 +298,15 @@ function ApplicationReview({ project, onReviewed }) {
         onSave={body => save(`/assigned-users/${user.id}`, { method: "PATCH", body }, "Permissions updated.")}
         onRemove={() => save(`/assigned-users/${user.id}`, { method: "DELETE" }, "Assignment removed.")} />)}
       {canAssign ? <>
-        <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); setQuery(search.trim()); }}>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+          event.preventDefault();
+          const term = search.trim();
+          if (term !== query) {
+            setAccounts(null);
+            setSelectedUsers([]);
+            setQuery(term);
+          }
+        }}>
           <label className="flex-1 text-sm font-semibold">Find a workspace user
             <input className={field} type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name, username, or email" />
           </label>

@@ -1,5 +1,6 @@
+import { useWorkspaceRefresh } from "../context/WorkspaceRefresh";
 import { useEffect, useState } from "react";
-import { ArrowRight, CalendarDays, Clock3, Layers, MessageSquare, MoreVertical, RefreshCw } from "lucide-react";
+import { ArrowRight, CalendarDays, Clock3, Layers, MessageSquare, MoreVertical } from "lucide-react";
 import { apiRequest } from "../api/httpClient";
 
 const selectStyle = "min-h-11 w-full rounded-full border border-indigo-300/40 bg-charcoal-900 py-2 pl-9 pr-4 text-sm font-semibold text-ink shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 sm:w-auto";
@@ -10,11 +11,11 @@ export default function Conversations({ query }) {
   const [project, setProject] = useState("");
   const [days, setDays] = useState("");
   const [pagination, setPagination] = useState({ key: "", page: 1 });
-  const [revision, setRevision] = useState(0);
+  const { revision: pageRevision } = useWorkspaceRefresh();
   const [result, setResult] = useState(null);
   const filterKey = JSON.stringify([project, days, query]);
   const page = pagination.key === filterKey ? pagination.page : 1;
-  const requestKey = JSON.stringify([filterKey, page, revision]);
+  const requestKey = JSON.stringify([filterKey, page]);
   const current = result?.key === requestKey ? result : null;
 
   useEffect(() => {
@@ -23,7 +24,7 @@ export default function Conversations({ query }) {
       .then(({ data }) => { if (!controller.signal.aborted) setProjects(data); })
       .catch(() => { if (!controller.signal.aborted) setProjects(false); });
     return () => controller.abort();
-  }, [revision]);
+  }, [pageRevision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -40,7 +41,7 @@ export default function Conversations({ query }) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [days, page, project, query, requestKey]);
+  }, [days, page, project, query, requestKey, pageRevision]);
 
   const history = current?.data;
   const pageCount = Math.min(10000, Math.max(1, Math.ceil((history?.total ?? 0) / 50)));
@@ -78,7 +79,7 @@ export default function Conversations({ query }) {
               <option value="7">Last 7 Days</option><option value="30">Last 30 Days</option><option value="90">Last 90 Days</option><option value="">All Time</option>
             </select>
           </label>
-          <button type="button" onClick={()=>{changePage(1);setRevision(value=>value+1);}} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-gradient-to-b from-violet-500 to-indigo-700 px-5 text-sm font-bold text-white shadow-md min-[440px]:col-span-2"><RefreshCw size={17}/> Refresh</button>
+
         </div>
       </div>
 

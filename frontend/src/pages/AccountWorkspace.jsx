@@ -1,3 +1,4 @@
+import { useWorkspaceRefresh } from "../context/WorkspaceRefresh";
 import CommandDashboard from "../components/CommandDashboard";
 import DashboardIntelligence from "../components/DashboardIntelligence";
 import WorkspaceSettings from "./WorkspaceSettings";
@@ -12,6 +13,7 @@ import { useConfirmation } from "../components/ConfirmationDialog";
 export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
   const {auth}=useAuth();
   const [profile,setProfile]=useState(null),[projects,setProjects]=useState([]),[overview,setOverview]=useState(null),[error,setError]=useState(""),[revision,refresh]=useState(0),[page,setPage]=useState(1);
+  const { revision: pageRevision } = useWorkspaceRefresh();
   const global=auth?.role==="super_admin";
 
   useEffect(()=>{
@@ -29,7 +31,7 @@ export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
       }
     }).catch(e=>{ if(alive) setError(e.message); });
     return ()=>{alive=false;};
-  },[global,revision,page,auth?.role,auth?.project_id]);
+  },[global,revision,pageRevision,page,auth?.role,auth?.project_id]);
 
   async function saveAccess(id,role,project_id){
     try{
@@ -62,9 +64,9 @@ export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
       page={page} onPageChange={setPage} onSaveAccess={saveAccess} onDeleteUser={removeUser} loading={!overview && !error}/>}
     {global && view!=="profile" && !overview && !error && <p role="status" className="control-panel">Loading workspace…</p>}
     {global && overview ? <>
-      {view==="users" && <CommandDashboard overview={overview} revision={revision} refresh={()=>refresh(x=>x+1)} onNavigate={onNavigate}/>}
+      {view==="users" && <CommandDashboard overview={overview} revision={revision + pageRevision} refresh={()=>refresh(x=>x+1)} onNavigate={onNavigate}/>}
 
-      {view==="analytics" && <DashboardIntelligence overview={overview} revision={revision} onNavigate={onNavigate}/>}
+      {view==="analytics" && <DashboardIntelligence overview={overview} revision={revision + pageRevision} onNavigate={onNavigate}/>}
 
       {view==="projects" && <ProjectUsage overview={overview} refresh={()=>refresh(x=>x+1)} setError={setError} onDeleted={id=>{
         setOverview(current=>({...current,projects:current.projects.filter(project=>project.id!==id)}));

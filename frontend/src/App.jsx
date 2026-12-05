@@ -5,7 +5,9 @@ import AccountWorkspace from "./pages/AccountWorkspace";
 import LaunchSplash, { LAUNCH_DURATION_MS } from "./components/LaunchSplash";
 import RequestLoader from "./components/RequestLoader";
 import LandingPage from "./pages/LandingPage";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { getActiveRequests, subscribeRequests } from "./api/requestActivity";
+import { WorkspaceRefreshContext } from "./context/WorkspaceRefresh";
 import { apiRequest, getStoredToken, refreshSession } from "./api/httpClient";
 import { AnimatePresence, MotionConfig, useReducedMotion } from "framer-motion";
 import { AuthProvider, useAuth } from "./context/AuthContext";
@@ -37,6 +39,22 @@ function StudioShell() {
   const [activeView, setActiveView] = useState(auth?.role === "super_admin" ? "users" : "projects");
   const [sectionSearch, setSectionSearch] = useState("");
   const [checkerProjectId, setCheckerProjectId] = useState(null);
+  const [pageRevision, setPageRevision] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const activeRequests = useSyncExternalStore(subscribeRequests, getActiveRequests, () => 0);
+
+  useEffect(() => {
+    if (!refreshing || activeRequests) return;
+    const timer = window.setTimeout(() => {
+      if (getActiveRequests() === 0) setRefreshing(false);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [activeRequests, refreshing, pageRevision]);
+
+  function refreshPage() {
+    setRefreshing(true);
+    setPageRevision(value => value + 1);
+  }
 
   function navigate(view) {
     setActiveView(view);
@@ -154,7 +172,7 @@ function StudioShell() {
 
   return (
     <div className={`relative isolate min-h-screen ${showWorkspace ? "premium-workspace" : ""}`}>
-      {!launching && <RequestLoader />}
+      {!launching && !refreshing && <RequestLoader />}
       <AnimatePresence mode="wait">
         {launching ? <LaunchSplash key="launch" reducedMotion={reduced} /> : null}
       </AnimatePresence>
@@ -173,7 +191,9 @@ function StudioShell() {
             entryStatus={entryStatus}
           />
       ) : (
-        <WorkspaceShell activeView={activeView} onChangeView={navigate} onSectionSearch={setSectionSearch} onHome={goHome} onLogout={signOut}>
+        <WorkspaceShell activeView={activeView} onChangeView={navigate} onSectionSearch={setSectionSearch} onHome={goHome} onLogout={signOut}
+          onRefresh={refreshPage} refreshing={refreshing}>
+          <WorkspaceRefreshContext.Provider value={{ revision: pageRevision, refreshing }}>
           <div key={activeView} className={auth?.role === "super_admin" && activeView === "users" ? "control-view control-view-dashboard" : "control-view"}>
               {auth?.role === "super_admin" ? (
                 activeView === "intelligence"
@@ -192,6 +212,7 @@ function StudioShell() {
                 <AccountWorkspace view="profile" />
               ) : <ApiCheckingPage initialProjectId={checkerProjectId} />}
           </div>
+          </WorkspaceRefreshContext.Provider>
         </WorkspaceShell>
       )}
     </div>

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { LayoutGroup, motion } from "framer-motion";
-import { BarChart3, Bot, BrainCircuit, ClipboardCheck, ExternalLink, FolderKanban, House, LogOut, Menu, MessagesSquare, Search, Settings, X } from "lucide-react";
+import { BarChart3, Bot, BrainCircuit, ClipboardCheck, ExternalLink, FolderKanban, House, LogOut, Menu, MessagesSquare, RefreshCw, Search, Settings, X } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import "./SuperAdminShell.css";
 
@@ -25,7 +25,7 @@ const applicationItems = [
   { id: "profile", label: "Settings", icon: Settings },
 ];
 
-export default function WorkspaceShell({ activeView, onChangeView, onSectionSearch, onHome, onLogout, children }) {
+export default function WorkspaceShell({ activeView, onChangeView, onSectionSearch, onHome, onLogout, onRefresh, refreshing, children }) {
   const { auth } = useAuth();
   const isPlatform = auth?.role === "super_admin";
   const items = isPlatform ? platformItems : applicationItems;
@@ -121,6 +121,12 @@ export default function WorkspaceShell({ activeView, onChangeView, onSectionSear
               ) : <p>No matching sections</p>}
             </div>}
           </form>
+          <button type="button" onClick={onRefresh} disabled={refreshing} aria-label="Refresh current page" title="Refresh current page"
+            className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl border border-indigo-300/55 bg-charcoal-900 px-2.5 text-sm font-semibold text-ink hover:bg-indigo-400/10 disabled:opacity-60">
+            <RefreshCw size={16} aria-hidden="true" className={refreshing ? "motion-safe:animate-spin" : ""} />
+            <span className="hidden xl:inline">Refresh</span>
+          </button>
+          <span role="status" className="sr-only">{refreshing ? "Refreshing current page…" : ""}</span>
           {isPlatform ? <a href={swaggerUrl} target="_blank" rel="noopener noreferrer"
             aria-label="Open Swagger API in a new tab" title="Open Swagger API"
             className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl border border-indigo-300/55 bg-charcoal-900 px-2.5 text-sm font-semibold text-ink hover:bg-indigo-400/10 focus-visible:outline focus-visible:outline-indigo-500">

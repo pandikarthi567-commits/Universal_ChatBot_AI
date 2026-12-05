@@ -1,3 +1,4 @@
+import { useWorkspaceRefresh } from "../context/WorkspaceRefresh";
 import AnalysisAccuracy from "../components/AnalysisAccuracy";
 import {CommandHero} from "../components/CommandDashboard";
 import LandingCard from "../components/reactbits/LandingCard";
@@ -83,6 +84,7 @@ import { useConfirmation } from "../components/ConfirmationDialog";
 import { ApplicationStatusBadge, applicationStatus } from "./ApplicationAccess";
 
 export default function AdminDashboardPage({ onOpenChecker }) {
+  const { revision: pageRevision, refreshing } = useWorkspaceRefresh();
   const confirm = useConfirmation();
   const { auth } = useAuth();
   const reducedMotion = useReducedMotion();
@@ -140,8 +142,10 @@ export default function AdminDashboardPage({ onOpenChecker }) {
       const res = await listProjects();
       const rows = res.data || [];
       setProjects(rows);
-      const nextId = keepId && rows.some((p) => p.id === keepId) ? keepId : rows[0]?.id ?? null;
-      setSelectedId(nextId);
+      setSelectedId(previous => {
+        const preferred = keepId ?? previous;
+        return rows.some(project => project.id === preferred) ? preferred : rows[0]?.id ?? null;
+      });
     } catch (err) {
       setBannerError(err.message || "Could not load projects.");
     } finally {
@@ -181,12 +185,12 @@ export default function AdminDashboardPage({ onOpenChecker }) {
 
   useEffect(() => {
     loadProjects();
-  }, [loadProjects]);
+  }, [loadProjects, pageRevision]);
 
   useEffect(() => {
     loadDetail(inspectorOpen ? selectedId : null);
     return () => { detailRequest.current++; };
-  }, [inspectorOpen, selectedId, loadDetail]);
+  }, [inspectorOpen, selectedId, loadDetail, pageRevision]);
 
   const handleDeleteProject = async () => {
     if (!detail || deletingProject || loadingDetail || detail.id !== selectedId) return;
@@ -348,7 +352,7 @@ export default function AdminDashboardPage({ onOpenChecker }) {
         </CommandHero>
       </div>
 
-      {!loadingList && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1.45fr]" aria-label="Application statistics">
+      {(!loadingList || refreshing) && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1.45fr]" aria-label="Application statistics">
         {[
           ["Applications",projects.length,Layers,"bg-sky-500/10","bg-sky-200 text-blue-800",`${activeCount} available for chat`],
           ["Active Applications",activeCount,CheckCircle2,"bg-violet-500/10","bg-violet-200 text-violet-800","Share of all applications"],
@@ -388,7 +392,7 @@ export default function AdminDashboardPage({ onOpenChecker }) {
             <button type="button" onClick={openRegistration} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-700 px-3 text-sm font-bold text-white"><Plus size={17}/> Add Application</button>
           </div>
         </header>
-        {loadingList ? <StudioLoader label="Loading applications"/> : <div className="overflow-x-auto rounded-xl border border-indigo-300/30" tabIndex={0} aria-label="Registered applications table">
+        {loadingList && !refreshing ? <StudioLoader label="Loading applications"/> : <div className="overflow-x-auto rounded-xl border border-indigo-300/30" tabIndex={0} aria-label="Registered applications table">
           <table className="w-full min-w-[650px] text-left text-sm">
             <thead className="bg-indigo-400/10 text-xs uppercase"><tr>{["#","Application Name","Type","Status","Last Updated","Actions"].map(label=><th key={label} scope="col" className="px-3 py-2.5">{label}</th>)}</tr></thead>
             <tbody className="divide-y divide-indigo-300/25">
@@ -421,7 +425,7 @@ export default function AdminDashboardPage({ onOpenChecker }) {
       </section>
 
       {inspectorOpen && selectedId && detail?.approval_status !== "rejected" && <section id="application-details" className="space-y-5">
-        {loadingDetail || detail?.id!==selectedId ? (!bannerError && <StudioLoader label="Loading application details"/>) : (
+        {(loadingDetail && !refreshing) || detail?.id!==selectedId ? (!bannerError && <StudioLoader label="Loading application details"/>) : (
             <AnimatePresence mode="wait">
               <motion.div
                 key={detail.id}

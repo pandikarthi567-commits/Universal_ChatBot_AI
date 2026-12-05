@@ -1,3 +1,4 @@
+import { useWorkspaceRefresh } from "../context/WorkspaceRefresh";
 import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Database, FileText, Pencil, ShieldCheck, Trash2 } from "lucide-react";
@@ -8,6 +9,7 @@ import { useConfirmation } from "../components/ConfirmationDialog";
 import { ApplicationStatusBadge } from "./ApplicationAccess";
 
 export default function ApplicationManagement({ admin }) {
+  const { revision: pageRevision } = useWorkspaceRefresh();
   const confirm = useConfirmation();
   const [projects, setProjects] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -27,16 +29,21 @@ export default function ApplicationManagement({ admin }) {
       .then(({ data }) => { if (!request.signal.aborted) setProjects(data); })
       .catch(failure => { if (!request.signal.aborted) setError(failure.message); });
     return () => request.abort();
-  }, [revision]);
+  }, [revision, pageRevision]);
 
   useEffect(() => {
     if (!projectId) return;
     const request = new AbortController();
     apiRequest(`/api/projects/${projectId}/registration`, { signal: request.signal })
-      .then(({ data }) => { if (!request.signal.aborted) setDetail(data); })
+      .then(({ data }) => {
+        if (!request.signal.aborted) {
+          setDetail(data);
+          setError("");
+        }
+      })
       .catch(failure => { if (!request.signal.aborted) setError(failure.message); });
     return () => request.abort();
-  }, [projectId, revision]);
+  }, [projectId, revision, pageRevision]);
 
   async function remove() {
     if (!await confirm({
