@@ -39,15 +39,19 @@ async function generateImage(prompt, signal) {
 async function getProviderHealth() {
   const configured = Boolean(process.env.OPENAI_API_KEY?.trim());
   const model = textModel();
-  let response;
-  if (configured) {
-    response = await axios.get(base + '/models/' + encodeURIComponent(model), {
-      ...requestOptions(undefined, 3000), validateStatus: () => true,
+  const image = imageModel();
+  const checkModel = async modelId => {
+    if (!configured) return null;
+    const response = await axios.get(base + '/models/' + encodeURIComponent(modelId), {
+      ...requestOptions(undefined, 5000), validateStatus: () => true,
     }).catch(() => null);
-  }
+    return response?.status ?? null;
+  };
+  const [textStatus, imageStatus] = await Promise.all([checkModel(model), checkModel(image)]);
   return { primary_provider: 'openai', priority_order: ['openai'], providers: {
-    openai: { configured, reachable: Boolean(response), ready: response?.status === 200,
-      active_model: model, image_model: imageModel() },
+    openai: { configured, reachable: textStatus !== null || imageStatus !== null, ready: textStatus === 200,
+      image_ready: imageStatus === 200, text_status: textStatus, image_status: imageStatus,
+      active_model: model, image_model: image },
   } };
 }
 

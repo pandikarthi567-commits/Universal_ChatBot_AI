@@ -277,17 +277,15 @@ router.delete("/users/:id", requireAdmin, async (req,res)=>{
 });
 // Global diagnostics and message history are restricted to Super Admin.
 router.get('/ai-diagnostics', requireAdmin, async (req,res)=>{
- const axios=require('axios');
- const { PYTHON_NLP_URL, localRequest } = require('../services/nlpService');
- const probe=async(url)=>{try{return (await axios.get(url,{...localRequest,timeout:3000})).data;}catch{return null;}};
  try {
- const [nlp,health,knowledge]=await Promise.all([probe(PYTHON_NLP_URL+'/health'),
+ const [nlp,health,knowledge]=await Promise.all([require('../services/nlpService').getNlpHealth(),
    require('../services/aiProviderManager').getProviderHealth(),require('../models/ProjectKnowledge').countDocuments({})]);
  const provider=health.providers.openai;
- res.json({provider:health.primary_provider,nlp:nlp?.status==='ok',nltk:nlp?.nltk_version||null,
+ res.set('Cache-Control', 'no-store').json({provider:health.primary_provider,nlp:nlp.ready,nltk:nlp.nltk,nlp_issue:nlp.issue,
    rag:{method:'BM25 passage ranking',knowledge_items:knowledge},
    llm:{configured:provider.configured,reachable:provider.reachable,ready:provider.ready,
-     model:provider.active_model,image_model:provider.image_model}});
+     model:provider.active_model,image_model:provider.image_model,image_ready:provider.image_ready,
+     text_status:provider.text_status,image_status:provider.image_status}});
  }catch{res.status(500).json({detail:'Diagnostics unavailable'});}
 });
 router.get("/global-chat-history/projects", requireAdmin, async (req,res)=>{

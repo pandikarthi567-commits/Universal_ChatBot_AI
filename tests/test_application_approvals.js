@@ -32,7 +32,7 @@ function request(method, path, userId, { params = {}, body = {} } = {}) {
 test("bulk assignment grants independent permissions and only Super Admin can update them", async context => {
   const accounts = [{ id: 1, role: "super_admin" }, { id: 2, role: "client" }, { id: 3, role: "client" }];
   context.mock.method(User, "findOne", ({ id }) => ({ select: () => accounts.find(user => user.id === id) }));
-  context.mock.method(Project, "exists", async filter => filter.id === 12);
+  context.mock.method(Project, "exists", async filter => filter.id === 12 && filter.approval_status !== "rejected");
   context.mock.method(User, "countDocuments", async filter => filter.id.$in.length);
   context.mock.method(User, "updateMany", async (filter, update) => {
     const recipients = accounts.filter(user => filter.id.$in.includes(user.id));
@@ -73,6 +73,8 @@ test("bulk assignment grants independent permissions and only Super Admin can up
   assert.equal(details.data.can_delete, true);
   project.approval_status = "rejected";
   assert.equal((await request("get", "/:id/registration", 2, { params })).status, 404);
+  project.approval_status = "approved";
+  assert.equal((await request("get", "/:id/registration", 2, { params })).data.can_delete, true);
 });
 
 test("registration management permits owners and Super Admin while preserving saved credentials", async context => {
@@ -88,6 +90,7 @@ test("registration management permits owners and Super Admin while preserving sa
     { id: 3, role: "client", project_id: 12 },
   ];
   const visible = filter => filter.id === project.id && (!filter.owner_user_id || filter.owner_user_id === project.owner_user_id);
+  context.mock.method(Project, "exists", async filter => visible(filter) && filter.approval_status === project.approval_status);
   context.mock.method(User, "findOne", ({ id }) => ({ select: () => users.find(user => user.id === id) }));
   context.mock.method(Project, "findOne", filter => {
     const record = visible(filter) ? project : null;
@@ -95,6 +98,7 @@ test("registration management permits owners and Super Admin while preserving sa
   });
   context.mock.method(Project, "findOneAndUpdate", async (filter, { $set }) => {
     if (!visible(filter)) return null;
+    if (filter.approval_status?.$ne === project.approval_status) return null;
     assert.equal($set.auth_config.token, "existing-token");
     assert.equal($set.auth_config.api_key, "existing-key");
     assert.equal($set["db_config.db_name"], "catalog");
@@ -120,6 +124,13 @@ test("registration management permits owners and Super Admin while preserving sa
     assert.equal(details.data.auth_config.has_token, true);
     assert.equal(details.data.db_config.has_connection, true);
     assert.doesNotMatch(JSON.stringify(details.data), /existing-token|existing-key|existing-connection/);
+    assert.equal(details.data.can_edit, false);
+    assert.equal(details.data.can_delete, false);
+    assert.equal((await update(user)).status, 409);
+    assert.equal((await request("delete", "/:id", user, { params })).status, 409);
+  }
+  project.approval_status = "approved";
+  for (const user of [1, 2]) {
     assert.deepEqual((await update(user)).data, { id: 12 });
   }
 });
@@ -201,7 +212,7 @@ test("a pending application requires Super Admin approval before chat or assignm
     }),
   }));
 
-  const review = (actor, status) => request("patch", "/:id/approval", actor, { params: id, body: { status } });
+  const review = (actor, status, note) => request("patch", "/:id/approval", actor, { params: id, body: { status, note } });
   const assign = actor => request("post", "/:id/assign-user", actor, { params: id, body: { user_id: 3 } });
   const chatOptions = actor => request("get", "/chat-options", actor);
 
@@ -221,7 +232,9 @@ test("a pending application requires Super Admin approval before chat or assignm
   assert.equal((await assign(1)).data.username, "recipient");
   assert.equal((await chatOptions(3)).data[0].id, project.id);
 
-  assert.equal((await review(1, "rejected")).data.approval_status, "rejected");
+  assert.equal((await review(1, "rejected", "   ")).status, 400);
+  assert.equal((await review(1, "rejected", " Check source access. ")).data.review_note, "Check source access.");
+  assert.equal((await review(1, "rejected", "Verify the database settings.")).data.approval_status, "rejected");
   assert.deepEqual((await chatOptions(3)).data, []);
   assert.equal((await review(1, "approved")).status, 200);
   assert.equal((await request("delete", "/:id/assigned-users/:userId", 1, {

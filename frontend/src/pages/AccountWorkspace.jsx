@@ -223,9 +223,9 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
               ["Configured status",applicationStatus(project)],
               ["Current owner ID",project.owner_user_id||"Unassigned"]
             ]}/>
-            <button type="button" disabled={saving || deleting} onClick={removeProject} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-rose-300 bg-rose-100 px-4 py-2 text-sm font-bold text-rose-800 hover:bg-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-500 disabled:opacity-50">
+            {project.approval_status !== "rejected" && <button type="button" disabled={saving || deleting} onClick={removeProject} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-rose-300 bg-rose-100 px-4 py-2 text-sm font-bold text-rose-800 hover:bg-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-500 disabled:opacity-50">
               <Trash2 size={18} aria-hidden="true"/> {deleting?"Deleting…":"Delete Project"}
-            </button>
+            </button>}
           </>}
 
           {panel==="owner" && <form onSubmit={assignOwner} className="flex flex-wrap items-end gap-3">

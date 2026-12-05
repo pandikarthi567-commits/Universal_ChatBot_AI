@@ -122,7 +122,12 @@ function requireProjectOwner(req,res,next) {
   return requireWorkspace(req,res,async()=>{
     try {
       const id=Number(req.params.projectId ?? req.params.id);
-      if (!Number.isSafeInteger(id)||id<1||!await require('../models/Project').exists({id,...ownerFilter(req.user)})) return res.status(403).json({detail:'Project ownership required'});
+      if (!Number.isSafeInteger(id)||id<1) return res.status(403).json({detail:'Project ownership required'});
+      const project = await require('../models/Project').findOne({id,...ownerFilter(req.user)}).select('approval_status');
+      if (!project) return res.status(403).json({detail:'Project ownership required'});
+      if (project.approval_status === 'rejected' && !['GET', 'HEAD'].includes(req.method)) {
+        return res.status(409).json({detail:'Reapprove this application before changing its configuration.'});
+      }
       next();
     } catch(e) {next(e);}
   });

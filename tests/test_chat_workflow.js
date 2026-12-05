@@ -13,6 +13,29 @@ const ProjectKnowledge = require('../backend/models/ProjectKnowledge');
 const nlpService = require('../backend/services/nlpService');
 const ai = require('../backend/services/aiProviderManager');
 
+test('diagnostics distinguish NLP authentication failure and check both OpenAI models', async context => {
+  const previousKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'diagnostic-test-key';
+  context.after(() => {
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+  });
+  context.mock.method(axios, 'get', async url => {
+    if (url.endsWith('/health')) return { data: { status: 'ok', nltk_version: '3.10.4' } };
+    return { status: url.endsWith('/' + encodeURIComponent(process.env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-2.5-flare')) ? 403 : 200 };
+  });
+  const post = context.mock.method(axios, 'post', async () => {
+    throw Object.assign(new Error('Unauthorized'), { response: { status: 401 } });
+  });
+  assert.deepEqual(await nlpService.getNlpHealth(), { reachable: true, ready: false, nltk: '3.10.4', issue: 'authentication' });
+  post.mock.mockImplementation(async () => ({ data: { tokens: ['products'] } }));
+  assert.equal((await nlpService.getNlpHealth()).ready, true);
+  const { providers: { openai } } = await ai.getProviderHealth();
+  assert.equal(openai.ready, true);
+  assert.equal(openai.image_ready, false);
+  assert.equal(openai.image_status, 403);
+});
+
 test('NLP posts questions to loopback without a proxy or redirects', async context => {
   const post = axios.post;
   context.after(() => { axios.post = post; });

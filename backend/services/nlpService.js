@@ -9,6 +9,24 @@ const localRequest = {
   ...(serviceToken && { headers: { "X-NLP-Service-Token": serviceToken } }),
 };
 
+async function getNlpHealth() {
+  const configuredTimeout = Number(process.env.NLP_DIAGNOSTICS_TIMEOUT_MS);
+  const timeout = Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 65000;
+  const options = { ...localRequest, timeout };
+  const [health, inference] = await Promise.allSettled([
+    axios.get(`${PYTHON_NLP_URL}/health`, options),
+    axios.post(`${PYTHON_NLP_URL}/api/nlp/process`, { question: "Show available products" }, options),
+  ]);
+  const reachable = health.status === "fulfilled" && health.value.data?.status === "ok";
+  const ready = inference.status === "fulfilled" && Array.isArray(inference.value.data?.tokens);
+  const status = inference.status === "rejected" ? inference.reason?.response?.status : null;
+  return {
+    reachable, ready,
+    nltk: reachable ? health.value.data.nltk_version ?? null : null,
+    issue: ready ? null : [401, 403].includes(status) ? "authentication" : reachable ? "processing" : "unreachable",
+  };
+}
+
 /**
  * Call Python NLP microservice for text preprocessing, NLTK tokenization,
  * entity extraction, and intent matching.
@@ -196,6 +214,7 @@ async function analyzeResumeWithNLP(payload) {
 
 module.exports = {
   PYTHON_NLP_URL,
+  getNlpHealth,
   localRequest,
   processQuestionWithNLP,
   cleanResumeWithNLP,

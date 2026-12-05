@@ -80,6 +80,7 @@ function managerFilter(user, action = "view") {
 }
 
 function managementActions(user, project) {
+  if (project.approval_status === "rejected") return { can_edit: false, can_delete: false };
   const managesAll = user.role === "super_admin" || user.user_id === project.owner_user_id;
   return {
     can_edit: managesAll || (project.id === user.project_id && canManageAssignment(user, "edit")),
@@ -183,6 +184,9 @@ router.patch("/:id/approval", requireAdmin, async (req, res, next) => {
   const { status, note = "" } = req.body || {};
   if (!Number.isSafeInteger(id) || id < 1 || !["approved", "rejected"].includes(status) || typeof note !== "string" || note.length > 500) {
     return res.status(400).json({ detail: "Invalid application review." });
+  }
+  if (status === "rejected" && !note.trim()) {
+    return res.status(400).json({ detail: "Enter a reason for rejecting this application." });
   }
   try {
     const now = new Date();
@@ -516,6 +520,9 @@ router.post("/analyze", requireWorkspace, async (req, res) => {
       }
     }
 
+    if (targetProject.approval_status === "rejected") {
+      return res.status(409).json({ detail: "Reapprove this application before analyzing it again." });
+    }
     const analysisResult = await analyzeProject({
       projectId: targetProject.id,
       sourceType: source_type || "openapi_spec",
@@ -701,6 +708,7 @@ router.put("/:id", authenticateToken, async (req, res) => {
     if (!validRegistrationSettings(req.body || {})) return res.status(400).json({ detail: "Invalid registration settings." });
     const current = await Project.findOne(filter);
     if (!current) return res.status(404).json({ detail: "Application not found." });
+    if (current.approval_status === "rejected") return res.status(409).json({ detail: "Reapprove this application before editing." });
     const {
       name,
       description,
@@ -795,7 +803,7 @@ router.put("/:id", authenticateToken, async (req, res) => {
     }
 
     const project = await Project.findOneAndUpdate(
-      filter,
+      { ...filter, approval_status: { $ne: "rejected" } },
       { $set: updateSet },
       { new: true }
     );
@@ -900,8 +908,11 @@ router.delete("/:id", authenticateToken, async (req, res) => {
     if (!isSuperAdmin && !canOwnProjects) return res.status(403).json({detail:"Workspace account required"});
 
     const filter = { id: projectId, ...managerFilter(req.user, "delete") };
-    const project = await Project.findOneAndUpdate(filter, { $set: { is_active: false } });
+    const project = await Project.findOneAndUpdate({ ...filter, approval_status: { $ne: "rejected" } }, { $set: { is_active: false } });
     if (!project) {
+      if (await Project.exists({ ...filter, approval_status: "rejected" })) {
+        return res.status(409).json({ detail: "Reapprove this application before deleting." });
+      }
       return isSuperAdmin
         ? res.status(404).json({detail:"Project not found"})
         : res.status(403).json({detail:"Project ownership required"});

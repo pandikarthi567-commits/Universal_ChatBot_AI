@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, ClipboardCheck, Database, FileText } from "lucide-react";
 import { apiRequest } from "../api/httpClient";
@@ -200,6 +200,7 @@ function ApplicationReview({ project, onReviewed }) {
   const confirm = useConfirmation();
   const reducedMotion = useReducedMotion();
   const [note, setNote] = useState(project.review_note || "");
+  const noteField = useRef(null);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [accounts, setAccounts] = useState(null);
@@ -241,7 +242,14 @@ function ApplicationReview({ project, onReviewed }) {
   }
 
   function review(status) {
-    save("/approval", { method: "PATCH", body: { status, note } }, status === "approved" ? "Application approved." : "Application rejected.");
+    const reason = note.trim();
+    if (status === "rejected" && !reason) {
+      setMessage("");
+      setError("Enter a reason for rejecting this application.");
+      noteField.current?.focus();
+      return;
+    }
+    save("/approval", { method: "PATCH", body: { status, note: reason } }, status === "approved" ? "Application approved." : "Application rejected.");
   }
 
   async function assign(event) {
@@ -263,11 +271,11 @@ function ApplicationReview({ project, onReviewed }) {
       <p className="text-sm text-steel-400">Owner: {project.owner_name || project.created_by || "Unassigned"}</p>
     </div>
     <ApplicationDetails project={project} />
-    <label className="block space-y-1 text-sm font-semibold">Review note <span className="font-normal text-steel-400">(optional, visible to the user)</span>
-      <textarea className={field} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />
+    <label className="block space-y-1 text-sm font-semibold">Review note <span className="font-normal text-steel-400">(required when rejecting, visible to the user)</span>
+      <textarea ref={noteField} className={field} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />
     </label>
     <div className="flex flex-wrap gap-2">
-      <button className="studio-primary" type="button" disabled={busy} onClick={() => review("approved")}>Approve application</button>
+      <button className="studio-primary" type="button" disabled={busy} onClick={() => review("approved")}>{project.approval_status === "rejected" ? "Reapprove application" : "Approve application"}</button>
       <button className="studio-secondary" type="button" disabled={busy} onClick={() => review("rejected")}>Reject application</button>
     </div>
     <div className="space-y-3 border-t border-indigo-300/30 pt-4">

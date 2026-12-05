@@ -8,15 +8,24 @@ const categories = [
   ["provider", "Providers", Cloud], ["runtime", "Runtime", Monitor],
 ];
 
+function modelStatus(configured, ready, status) {
+  if (ready) return ["OpenAI model accessible", "ok"];
+  if (!configured) return ["API key required", "warn"];
+  if (status === 401) return ["API key rejected", "warn"];
+  if (status === 403 || status === 404) return ["Model access denied", "warn"];
+  return ["Model access unverified", "warn"];
+}
+
+const textStatus = d => modelStatus(d.llm?.configured, d.llm?.ready, d.llm?.text_status);
 const components = [
-  { name:"NLP", subtitle:"Natural Language Processing", description:"Core text processing and understanding", category:"nlp", Icon:BrainCircuit, tone:"bg-sky-200 text-blue-800", status:d=>d.nlp ? ["Service reachable","ok"] : ["Unavailable","warn"], setting:"The NLP service runs locally on port 8001." },
+  { name:"NLP", subtitle:"Natural Language Processing", description:"Core text processing and understanding", category:"nlp", Icon:BrainCircuit, tone:"bg-sky-200 text-blue-800", status:d=>d.nlp ? ["Processing verified","ok"] : [d.nlp_issue === "authentication" ? "Service token rejected" : d.nlp_issue === "processing" ? "Processing failed" : "Unavailable","warn"], setting:"Set PYTHON_NLP_URL on the backend and use the same PYTHON_NLP_TOKEN in both services." },
   { name:"NLTK", subtitle:"Natural Language Toolkit", description:"Toolkit for text analysis", category:"framework", Icon:Languages, tone:"bg-rose-100 text-rose-800", status:d=>d.nltk ? [d.nltk,"ok"] : ["Not verified","warn"], setting:"The NLP service reports the version installed in its Python environment." },
   { name:"RAG", subtitle:"Retrieval Augmented Generation", description:"Retrieves relevant passages from project knowledge", category:"rag", Icon:Layers, tone:"bg-sky-200 text-blue-800", status:d=>d.rag ? [`${d.rag.knowledge_items} items`,"ok"] : ["Unknown","neutral"], details:d=>d?.rag?.method, setting:"Knowledge items are managed in each project's workspace." },
   { name:"Machine Learning", subtitle:"Intent Classification", description:"TF-IDF and logistic regression classify project questions", category:"nlp", Icon:BrainCircuit, tone:"bg-sky-200 text-blue-800", status:d=>d.nlp ? ["NLP service reachable","ok"] : ["NLP service unavailable","warn"], setting:"Each project's classifier uses its profile examples or approved resource examples when available." },
-  { name:"Agentic AI", subtitle:"Read-only Source Selection", description:"Suggests an approved resource when ordinary routing is uncertain", category:"llm", Icon:Settings, tone:"bg-indigo-100 text-indigo-900", status:d=>d.llm?.ready ? ["OpenAI model accessible","ok"] : ["Model access unverified","warn"], setting:"The backend validates the proposed resource against the selected project's approved sources." },
-  { name:"Text Generation", subtitle:"OpenAI Responses API", description:"Generates general and project-grounded answers", category:"llm", Icon:Cpu, tone:"bg-indigo-100 text-indigo-900", status:d=>d.llm?.ready ? ["OpenAI model accessible","ok"] : d.llm?.configured ? ["Model access unverified","warn"] : ["API key required","warn"], details:d=>d.llm?.model, setting:"The backend selects the text model using OPENAI_MODEL." },
-  { name:"Image Generation", subtitle:"OpenAI Images API", description:"Generates downloadable images from chat prompts", category:"runtime", Icon:ImageIcon, tone:"bg-blue-100 text-blue-900", status:d=>d.llm?.configured ? ["Model configured","ok"] : ["API key required","warn"], details:d=>d.llm?.image_model, setting:"The backend selects the image model using OPENAI_IMAGE_MODEL." },
-  { name:"AI Provider", subtitle:"Model Provider", description:"Provider handling model inference", category:"provider", Icon:Cloud, tone:"bg-cyan-200 text-blue-900", status:d=>d.provider ? [d.provider,"ok"] : ["Unknown","neutral"], setting:"This workspace reports the provider configured by the backend." },
+  { name:"Agentic AI", subtitle:"Read-only Source Selection", description:"Suggests an approved resource when ordinary routing is uncertain", category:"llm", Icon:Settings, tone:"bg-indigo-100 text-indigo-900", status:textStatus, setting:"The backend validates the proposed resource against the selected project's approved sources." },
+  { name:"Text Generation", subtitle:"OpenAI Responses API", description:"Generates general and project-grounded answers", category:"llm", Icon:Cpu, tone:"bg-indigo-100 text-indigo-900", status:textStatus, details:d=>d.llm?.model, setting:"Set OPENAI_API_KEY and OPENAI_MODEL on the backend. Send a chat question to test generation." },
+  { name:"Image Generation", subtitle:"OpenAI Images API", description:"Generates downloadable images from chat prompts", category:"runtime", Icon:ImageIcon, tone:"bg-blue-100 text-blue-900", status:d=>modelStatus(d.llm?.configured,d.llm?.image_ready,d.llm?.image_status), details:d=>d.llm?.image_model, setting:"Set OPENAI_IMAGE_MODEL on the backend. Use Generate Image in chat to test generation." },
+  { name:"AI Provider", subtitle:"Model Provider", description:"Provider handling model inference", category:"provider", Icon:Cloud, tone:"bg-cyan-200 text-blue-900", status:d=>!d.llm?.configured ? ["API key required","warn"] : d.llm.reachable ? [d.provider,"ok"] : ["Unreachable","warn"], setting:"Configure the OpenAI API key in the backend environment." },
 ];
 
 

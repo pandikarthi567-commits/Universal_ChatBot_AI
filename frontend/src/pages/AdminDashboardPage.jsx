@@ -407,8 +407,10 @@ export default function AdminDashboardPage({ onOpenChecker }) {
                   <td className="whitespace-nowrap px-3 py-2">{project.updated_at ? new Date(project.updated_at).toLocaleString() : "—"}</td>
                   <td className="px-3 py-2"><div className="flex gap-1.5">
                     <button type="button" className={rowAction} disabled={applicationStatus(project) !== "Approved" || deletingProject} aria-label={`Open chat for ${project.name}`} title="Open Chat Workspace" onClick={()=>onOpenChecker(project.id)}><MessagesSquare size={17}/></button>
-                    <button type="button" className={rowAction} disabled={deletingProject} aria-label={`Edit ${project.name}`} title="Edit application" onClick={()=>editApplication(project.id)}><Edit3 size={17}/></button>
-                    <button type="button" className={rowAction} disabled={deletingProject} aria-label={`Manage ${project.name}`} aria-controls="application-details" aria-expanded={inspectorOpen && project.id===selectedId} title="Manage application" onClick={()=>{setInspectorOpen(!inspectorOpen || selectedId!==project.id);setSelectedId(project.id);}}><MoreHorizontal size={18}/></button>
+                    {project.approval_status !== "rejected" && <>
+                      <button type="button" className={rowAction} disabled={deletingProject} aria-label={`Edit ${project.name}`} title="Edit application" onClick={()=>editApplication(project.id)}><Edit3 size={17}/></button>
+                      <button type="button" className={rowAction} disabled={deletingProject} aria-label={`Manage ${project.name}`} aria-controls="application-details" aria-expanded={inspectorOpen && project.id===selectedId} title="Manage application" onClick={()=>{setInspectorOpen(!inspectorOpen || selectedId!==project.id);setSelectedId(project.id);}}><MoreHorizontal size={18}/></button>
+                    </>}
                   </div></td>
                 </tr>;
               })}
@@ -418,7 +420,7 @@ export default function AdminDashboardPage({ onOpenChecker }) {
         </div>}
       </section>
 
-      {inspectorOpen && selectedId && <section id="application-details" className="space-y-5">
+      {inspectorOpen && selectedId && detail?.approval_status !== "rejected" && <section id="application-details" className="space-y-5">
         {loadingDetail || detail?.id!==selectedId ? (!bannerError && <StudioLoader label="Loading application details"/>) : (
             <AnimatePresence mode="wait">
               <motion.div
