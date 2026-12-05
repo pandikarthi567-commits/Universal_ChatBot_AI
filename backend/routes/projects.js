@@ -58,29 +58,55 @@ router.get("/chat-options", authenticateToken, async (req, res) => {
 });
 
 const statusFields = "id name project_code is_active approval_status reviewed_at review_note owner_user_id updated_at -_id";
+const reviewDetailFields = "description created_at integration_mode analysis_status db_access_enabled db_config.db_type db_config.db_name metadata.universal.resources.source";
 const workspaceAccounts = { role: { $in: ["admin", "client", "user"] }, is_active: true };
 const assignmentFields = "id username full_name email project_id -_id";
 
+function reviewDetails(project, includeDatabaseName) {
+  const resources = project.metadata?.universal?.resources;
+  const sources = Array.isArray(resources) ? resources : [];
+  return {
+    description: project.description ?? null,
+    created_at: project.created_at ?? null,
+    integration_mode: project.integration_mode ?? null,
+    analysis_status: project.analysis_status ?? null,
+    database: {
+      enabled: project.db_access_enabled === true,
+      type: project.db_access_enabled ? project.db_config?.db_type ?? null : null,
+      name: project.db_access_enabled && includeDatabaseName ? project.db_config?.db_name ?? null : null,
+      resources: sources.filter(resource => resource?.source === "database").length,
+    },
+    api_resources: sources.filter(resource => resource?.source === "api").length,
+  };
+}
+
 router.get("/application-status", requireWorkspace, async (req, res, next) => {
   try {
-    const projects = await Project.find(projectAccessFilter(req.user)).select(statusFields).sort({ updated_at: -1 }).lean();
-    res.set("Cache-Control", "no-store").json(projects.map(project => ({
-      ...project, owned: project.owner_user_id === req.user.user_id,
-    })));
+    const projects = await Project.find(projectAccessFilter(req.user))
+      .select(`${statusFields} ${reviewDetailFields}`).sort({ updated_at: -1 }).lean();
+    res.set("Cache-Control", "no-store").json(projects.map(project => {
+      const { id, name, project_code, is_active, approval_status, reviewed_at, review_note, updated_at } = project;
+      const owned = project.owner_user_id === req.user.user_id;
+      return { id, name, project_code, is_active, approval_status, reviewed_at, review_note, updated_at, owned, ...reviewDetails(project, owned) };
+    }));
   } catch (error) { next(error); }
 });
 
 router.get("/approvals", requireAdmin, async (req, res, next) => {
   try {
-    const projects = await Project.find().select(`${statusFields} description created_by reviewed_by`).sort({ updated_at: -1 }).lean();
+    const projects = await Project.find().select(`${statusFields} ${reviewDetailFields} created_by reviewed_by`).sort({ updated_at: -1 }).lean();
     const ids = [...new Set(projects.flatMap(project => [project.owner_user_id, project.reviewed_by]).filter(Boolean))];
     const people = await User.find({ id: { $in: ids } }).select("id username full_name -_id").lean();
     const names = new Map(people.map(person => [person.id, person.full_name || person.username]));
-    res.set("Cache-Control", "no-store").json(projects.map(project => ({
-      ...project,
-      owner_name: names.get(project.owner_user_id) ?? null,
-      reviewer_name: names.get(project.reviewed_by) ?? null,
-    })));
+    res.set("Cache-Control", "no-store").json(projects.map(project => {
+      const { id, name, project_code, is_active, approval_status, reviewed_at, review_note, owner_user_id, updated_at, created_by } = project;
+      return {
+        id, name, project_code, is_active, approval_status, reviewed_at, review_note, owner_user_id, updated_at, created_by,
+        ...reviewDetails(project, true),
+        owner_name: names.get(owner_user_id) ?? null,
+        reviewer_name: names.get(project.reviewed_by) ?? null,
+      };
+    }));
   } catch (error) { next(error); }
 });
 

@@ -29,6 +29,47 @@ function request(method, path, userId, { params = {}, body = {} } = {}) {
   });
 }
 
+test("application review details expose configuration summaries without connection credentials", async context => {
+  const project = {
+    id: 12, name: "Catalog", project_code: "CATALOG", owner_user_id: 2, reviewed_by: 1,
+    is_active: true, approval_status: "rejected", review_note: "Check the data source.",
+    description: "Inventory project", integration_mode: "MODE_B_DIRECT_API", analysis_status: "completed",
+    db_access_enabled: true,
+    db_config: { db_type: "postgresql", db_name: "inventory", encrypted_uri: "private-db-connection" },
+    auth_config: { api_key: "private-api-key" },
+    metadata: { universal: { resources: [{ source: "database", table: "internal" }, { source: "api" }] } },
+  };
+  const users = [
+    { id: 1, role: "super_admin", username: "reviewer" },
+    { id: 2, role: "client", username: "owner" },
+    { id: 3, role: "client", username: "recipient", project_id: 12 },
+    { id: 4, role: "client", username: "unrelated" },
+  ];
+  context.mock.method(User, "findOne", ({ id }) => ({ select: () => users.find(user => user.id === id) }));
+  context.mock.method(User, "find", ({ id }) => ({ select: () => ({ lean: async () => users.filter(user => id.$in.includes(user.id)) }) }));
+  context.mock.method(Project, "find", filter => ({
+    select: fields => {
+      assert.ok(fields.includes("db_config.db_type"));
+      assert.ok(!fields.includes("encrypted_uri") && !fields.includes("auth_config"));
+      const visible = !filter || filter.$or.some(scope => scope.id === project.id || scope.owner_user_id === project.owner_user_id);
+      return { sort: () => ({ lean: async () => visible ? [project] : [] }) };
+    },
+  }));
+
+  const { data: [owned] } = await request("get", "/application-status", 2);
+  const { data: [assigned] } = await request("get", "/application-status", 3);
+  const { data: [admin] } = await request("get", "/approvals", 1);
+  assert.deepEqual(owned.database, { enabled: true, type: "postgresql", name: "inventory", resources: 1 });
+  assert.equal(assigned.database.name, null);
+  assert.equal(assigned.approval_status, "rejected");
+  assert.equal(assigned.review_note, "Check the data source.");
+  assert.equal(admin.reviewer_name, "reviewer");
+  assert.equal(admin.api_resources, 1);
+  assert.deepEqual((await request("get", "/application-status", 4)).data, []);
+  assert.equal((await request("get", "/approvals", 3)).status, 403);
+  assert.doesNotMatch(JSON.stringify([owned, assigned, admin]), /private-db-connection|private-api-key|"table":/);
+});
+
 test("a pending application requires Super Admin approval before chat or assignment", async context => {
   const project = { id: 12, name: "Catalog", project_code: "CATALOG", owner_user_id: 2, is_active: true, approval_status: "pending" };
   const accounts = [

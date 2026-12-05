@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { ChevronDown, ClipboardCheck, Database, FileText } from "lucide-react";
 import { apiRequest } from "../api/httpClient";
 
 const field = "min-h-10 w-full rounded-xl border border-indigo-300/60 bg-charcoal-900 px-3 py-2 text-sm";
@@ -10,6 +12,7 @@ export function applicationStatus(project) {
 }
 
 export function ApplicationStatusBadge({ project }) {
+  const reducedMotion = useReducedMotion();
   const status = applicationStatus(project);
   const tone = {
     Approved: "bg-emerald-100 text-emerald-900",
@@ -17,7 +20,117 @@ export function ApplicationStatusBadge({ project }) {
     "Pending approval": "bg-amber-100 text-amber-900",
     Inactive: "bg-slate-200 text-slate-700",
   }[status];
-  return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${tone}`}>{status}</span>;
+  return <motion.span key={status}
+    initial={reducedMotion ? false : { opacity: 0, scale: 0.96 }}
+    animate={{ opacity: 1, scale: 1 }}
+    transition={{ duration: reducedMotion ? 0 : 0.18 }}
+    className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${tone}`}>{status}</motion.span>;
+}
+
+const integrationLabels = {
+  MODE_A_KNOWLEDGE: "Project knowledge",
+  MODE_B_DIRECT_API: "Direct API",
+  MODE_C_EXTERNAL: "External integration",
+};
+
+function formatDate(value) {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? date.toLocaleString() : "Not recorded";
+}
+
+function DetailSection({ title, icon: Icon, children }) {
+  return <section className="min-w-0 space-y-3 rounded-xl border border-indigo-300/30 bg-charcoal-900/50 p-3">
+    <h4 className="flex items-center gap-2 text-sm font-bold"><Icon size={17} aria-hidden="true" />{title}</h4>
+    {children}
+  </section>;
+}
+
+function DetailFields({ items }) {
+  return <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+    {items.map(([label, value]) => <div key={label} className="min-w-0">
+      <dt className="text-xs text-steel-400">{label}</dt>
+      <dd className="break-words font-semibold">{value}</dd>
+    </div>)}
+  </dl>;
+}
+
+function ApplicationDetails({ project }) {
+  const database = project.database;
+  return <div className="grid gap-3 lg:grid-cols-3">
+    <DetailSection title="Application details" icon={FileText}>
+      {project.description && <p className="break-words text-sm">{project.description}</p>}
+      <DetailFields items={[
+        ["Application code", project.project_code],
+        ["Registration", formatDate(project.created_at)],
+        ["Integration", integrationLabels[project.integration_mode] || "Not recorded"],
+        ["API resources", project.api_resources ?? "Not recorded"],
+      ]} />
+    </DetailSection>
+    <DetailSection title="Database details" icon={Database}>
+      <DetailFields items={[
+        ["Database access", database ? database.enabled ? "Enabled" : "Disabled" : "Not recorded"],
+        ...(database?.enabled ? [
+          ["Database type", database.type?.toUpperCase() || "Not recorded"],
+          ...(database.name ? [["Database name", database.name]] : []),
+          ["Database resources", database.resources],
+        ] : []),
+      ]} />
+    </DetailSection>
+    <DetailSection title="Review details" icon={ClipboardCheck}>
+      <DetailFields items={[
+        ["Decision", ({ approved: "Approved", rejected: "Rejected", pending: "Pending" })[project.approval_status] || "Not recorded"],
+        ["Reviewed", formatDate(project.reviewed_at)],
+        ["Last updated", formatDate(project.updated_at)],
+        ["Analysis", project.analysis_status?.replaceAll("_", " ") || "Not recorded"],
+        ...(project.reviewer_name ? [["Reviewed by", project.reviewer_name]] : []),
+      ]} />
+      <div><p className="text-xs text-steel-400">Review note</p><p className="whitespace-pre-wrap break-words text-sm">{project.review_note || "No review note provided."}</p></div>
+    </DetailSection>
+  </div>;
+}
+
+function ApplicationStatusCard({ project, initiallyExpanded, onOpenChat }) {
+  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const detailId = useId();
+  const reducedMotion = useReducedMotion();
+  const status = applicationStatus(project);
+  const accent = {
+    Approved: "border-l-emerald-500",
+    Rejected: "border-l-rose-500",
+    "Pending approval": "border-l-amber-500",
+    Inactive: "border-l-slate-400",
+  }[status];
+  const transition = { duration: reducedMotion ? 0 : 0.22 };
+
+  return <motion.article
+    className={`overflow-hidden rounded-2xl border border-indigo-300/40 border-l-4 bg-charcoal-900/40 ${accent}`}
+    initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={transition}
+  >
+    <header className="flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="min-w-0">
+        <h3 className="break-words font-bold">{project.name}</h3>
+        <p className="text-sm text-steel-400">{project.project_code} · {project.owned ? "Owned by you" : "Assigned to you"}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <ApplicationStatusBadge project={project} />
+        {status === "Approved" && <button type="button" className="studio-primary" onClick={() => onOpenChat(project.id)}>Open chat</button>}
+        <button type="button" className="studio-secondary" aria-expanded={expanded} aria-controls={detailId} onClick={() => setExpanded(value => !value)}>
+          {expanded ? "Hide details" : "View details"}
+          <motion.span animate={{ rotate: expanded ? 180 : 0 }} transition={transition}><ChevronDown size={16} aria-hidden="true" /></motion.span>
+        </button>
+      </div>
+    </header>
+    <div id={detailId}>
+      <AnimatePresence initial={false}>
+        {expanded && <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }} transition={transition} className="overflow-hidden">
+          <div className="border-t border-indigo-300/30 p-4"><ApplicationDetails project={project} /></div>
+        </motion.div>}
+      </AnimatePresence>
+    </div>
+  </motion.article>;
 }
 
 export function ApplicationStatusPage({ onOpenChat }) {
@@ -37,16 +150,8 @@ export function ApplicationStatusPage({ onOpenChat }) {
       {error && <p role="alert" className="text-rose-700">{error}</p>}
       {!projects && !error && <p role="status">Loading applications…</p>}
       {projects?.length === 0 && <p>No applications created or assigned yet.</p>}
-      <div className="grid gap-4 md:grid-cols-2">
-        {projects?.map(project => <article key={project.id} className="space-y-3 rounded-2xl border border-indigo-300/40 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0"><h3 className="break-words font-bold">{project.name}</h3><p className="text-sm text-steel-400">{project.project_code} · {project.owned ? "Owned by you" : "Assigned to you"}</p></div>
-            <ApplicationStatusBadge project={project} />
-          </div>
-          {project.review_note && <p className="break-words text-sm">{project.review_note}</p>}
-          {project.reviewed_at && <p className="text-xs text-steel-400">Reviewed {new Date(project.reviewed_at).toLocaleString()}</p>}
-          {applicationStatus(project) === "Approved" && <button type="button" className="studio-secondary" onClick={() => onOpenChat(project.id)}>Open chat</button>}
-        </article>)}
+      <div className="grid gap-4">
+        {projects?.map((project, index) => <ApplicationStatusCard key={project.id} project={project} initiallyExpanded={index === 0} onOpenChat={onOpenChat} />)}
       </div>
     </section>
   </main>;
@@ -91,6 +196,7 @@ function accountName(user) {
 }
 
 function ApplicationReview({ project, onReviewed }) {
+  const reducedMotion = useReducedMotion();
   const [note, setNote] = useState(project.review_note || "");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -143,13 +249,13 @@ function ApplicationReview({ project, onReviewed }) {
     save("/assign-user", { method: "POST", body: { user_id: user.id } }, "Application assigned.");
   }
 
-  return <section className="control-panel space-y-5" aria-label="Application approval and assignment">
+  return <motion.section className="control-panel space-y-5" aria-label="Application approval and assignment"
+    initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22 }}>
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3"><h3 className="text-lg font-bold">{project.name}</h3><ApplicationStatusBadge project={project} /></div>
       <p className="text-sm text-steel-400">Owner: {project.owner_name || project.created_by || "Unassigned"}</p>
-      {project.description && <p className="break-words text-sm">{project.description}</p>}
-      {project.reviewed_at && <p className="text-sm text-steel-400">Reviewed {new Date(project.reviewed_at).toLocaleString()}{project.reviewer_name && ` by ${project.reviewer_name}`}</p>}
     </div>
+    <ApplicationDetails project={project} />
     <label className="block space-y-1 text-sm font-semibold">Review note <span className="font-normal text-steel-400">(optional, visible to the user)</span>
       <textarea className={field} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />
     </label>
@@ -186,5 +292,5 @@ function ApplicationReview({ project, onReviewed }) {
     </div>
     {error && <p role="alert" className="text-rose-700">{error}</p>}
     {message && <p role="status">{message}</p>}
-  </section>;
+  </motion.section>;
 }
