@@ -65,12 +65,19 @@ Run the last command only for a new setup. Keep the existing local configuration
 | `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_PASSWORD` | Bootstrap credentials for the super administrator |
 | `PORT`, `CORS_ORIGINS` | Backend listener port and allowed browser origins. Vite proxies to port 8000 by default. |
 | `PYTHON_NLP_URL` | Python FastAPI base URL. Defaults to `http://127.0.0.1:8001`. For separate Render services in the same region, use `http://` followed by the Python Private Service's internal host and port. |
+| `PYTHON_NLP_TOKEN` | Shared secret for a hosted Python service. Set the same value in the backend and the Python service. |
 | `JWT_ACCESS_EXPIRES_IN` | Access-token lifetime. The example uses `120s`. |
 | `OPENAI_API_KEY` | Private server-side key for generated text and images. |
 | `OPENAI_MODEL`, `OPENAI_IMAGE_MODEL` | Text and image model IDs available to the configured OpenAI API project. |
 | `GOOGLE_CLIENT_ID` | Optional Google sign-in configuration |
 
 Use the included environment template and keep real credentials in the private runtime configuration. If the frontend is served separately from the built-in Vite development proxy, configure its API origin with `VITE_API_BASE_URL`.
+
+### Deploy NLP to Hugging Face Spaces
+
+Create a Space with the Docker SDK. Upload `Dockerfile`, `.dockerignore`, and `README.md` at the Space repository root. Preserve the `python/` paths when uploading `python/main.py`, `python/requirements.txt`, `python/nlp/`, and `python/analyzer/`. The image contains the NLTK resources and listens on port 7860.
+
+In the Space settings, add a `PYTHON_NLP_TOKEN` secret containing a strong random value. In the Render Node service, set the same `PYTHON_NLP_TOKEN` and set `PYTHON_NLP_URL` to the Space's direct `https://…hf.space` app URL. Deploy the backend revision with those settings. Check the Space's `/health` endpoint and then ask a question from the frontend. The Space's runtime filesystem is temporary, so profile edits stored only in the container can disappear on restart.
 
 ### Start the services
 

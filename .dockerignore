@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!python/
+!python/requirements.txt
+!python/main.py
+!python/nlp/
+!python/nlp/*.py
+!python/analyzer/
+!python/analyzer/*.py

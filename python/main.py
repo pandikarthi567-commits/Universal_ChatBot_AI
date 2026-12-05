@@ -7,6 +7,7 @@ ZERO domain-specific words.
 """
 import base64
 from contextlib import asynccontextmanager
+import hmac
 import logging
 import os
 from pathlib import Path
@@ -45,9 +46,9 @@ if __name__ == "__main__":
 import httpx
 import uvicorn
 import yaml
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from analyzer.static_analyzer import (
@@ -76,10 +77,14 @@ from nlp.tokenizer import tokenize_and_lemmatize
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
 logger = logging.getLogger("python_nlp")
+service_token = os.environ.get("PYTHON_NLP_TOKEN", "").encode()
+require_service_token = os.environ.get("NLP_REQUIRE_SERVICE_TOKEN") == "1"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if require_service_token and not service_token:
+        raise RuntimeError("Set the PYTHON_NLP_TOKEN secret before starting the hosted NLP service.")
     logger.info("Starting Universal NLP Microservice on Port 8001 (Zero DB)...")
     ensure_nltk_resources(download_missing=False)
     logger.info("NLTK resources verified. NLP ready.")
@@ -96,11 +101,22 @@ app = FastAPI(
 )
 
 
+@app.middleware("http")
+async def authenticate_service(request: Request, call_next):
+    if service_token and request.url.path not in {"/", "/health", "/api/health"}:
+        submitted = request.headers.get("X-NLP-Service-Token", "").encode()
+        if not hmac.compare_digest(submitted, service_token):
+            return JSONResponse({"detail": "NLP service authentication required."}, status_code=401)
+    return await call_next(request)
+
+
 @app.get("/docs", include_in_schema=False)
 @app.get("/docs/", include_in_schema=False)
 @app.get("/swagger", include_in_schema=False)
 @app.get("/", include_in_schema=False)
 def redirect_to_main_swagger():
+    if require_service_token:
+        return {"service": "Universal Chatbot NLP", "status": "ok"}
     return RedirectResponse(url="http://localhost:8000/docs/")
 
 

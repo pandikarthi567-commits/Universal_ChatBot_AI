@@ -2,7 +2,12 @@ const axios = require("axios");
 
 const PYTHON_NLP_URL = (process.env.PYTHON_NLP_URL?.trim() || "http://127.0.0.1:8001")
   .replace(/\/+$/, "");
-const localRequest = { proxy: false, maxRedirects: 0 };
+const serviceToken = process.env.PYTHON_NLP_TOKEN;
+const localRequest = {
+  proxy: false,
+  maxRedirects: 0,
+  ...(serviceToken && { headers: { "X-NLP-Service-Token": serviceToken } }),
+};
 
 /**
  * Call Python NLP microservice for text preprocessing, NLTK tokenization,

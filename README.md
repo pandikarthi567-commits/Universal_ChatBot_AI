@@ -1,3 +1,9 @@
+---
+title: Universal Chatbot NLP
+sdk: docker
+app_port: 7860
+---
+
 # Universal Project-Aware Chatbot
 
 A shared chatbot for registered applications. Connect each application's database, approved read-only API endpoints, or documentation. The backend checks access to the selected project and uses OpenAI to write text answers from retrieved evidence or generate images from a prompt.
