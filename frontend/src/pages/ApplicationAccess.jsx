@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronDown, ClipboardCheck, Database, FileText } from "lucide-react";
 import { apiRequest } from "../api/httpClient";
+import { useConfirmation } from "../components/ConfirmationDialog";
 
 const field = "min-h-10 w-full rounded-xl border border-indigo-300/60 bg-charcoal-900 px-3 py-2 text-sm";
 
@@ -196,6 +197,7 @@ function accountName(user) {
 }
 
 function ApplicationReview({ project, onReviewed }) {
+  const confirm = useConfirmation();
   const reducedMotion = useReducedMotion();
   const [note, setNote] = useState(project.review_note || "");
   const [search, setSearch] = useState("");
@@ -242,11 +244,15 @@ function ApplicationReview({ project, onReviewed }) {
     save("/approval", { method: "PATCH", body: { status, note } }, status === "approved" ? "Application approved." : "Application rejected.");
   }
 
-  function assign(event) {
+  async function assign(event) {
     event.preventDefault();
     if (!selectedUsers.length) return;
     const replacing = accounts.candidates.filter(user => selectedUsers.includes(user.id) && user.project_id != null);
-    if (replacing.length && !window.confirm(`Replace the existing application assignment for ${replacing.map(accountName).join(", ")}?`)) return;
+    if (replacing.length && !await confirm({
+      title: "Replace existing assignments?",
+      message: `Assign “${project.name}” to ${replacing.map(accountName).join(", ")} in place of their current applications.`,
+      action: "Replace assignments",
+    })) return;
     save("/assign-user", { method: "POST", body: { user_ids: selectedUsers, ...permissions } }, "Application assignments saved.");
   }
 

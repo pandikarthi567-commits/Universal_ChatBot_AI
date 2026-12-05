@@ -14,6 +14,7 @@ import ApiCheckingPage from "./pages/ApiCheckingPage";
 import AuthPage from "./pages/AuthPage";
 import { ApplicationApprovals, ApplicationStatusPage } from "./pages/ApplicationAccess";
 import ApplicationManagement from "./pages/ApplicationManagement";
+import { ConfirmationProvider } from "./components/ConfirmationDialog";
 
 const WORKSPACE_IDLE_MS = 30 * 60 * 1000;
 
@@ -200,7 +201,7 @@ function StudioShell() {
 export default function App() {
   return (
     <AuthProvider>
-      <MotionConfig reducedMotion="user"><StudioShell /></MotionConfig>
+      <MotionConfig reducedMotion="user"><ConfirmationProvider><StudioShell /></ConfirmationProvider></MotionConfig>
     </AuthProvider>
   );
 }

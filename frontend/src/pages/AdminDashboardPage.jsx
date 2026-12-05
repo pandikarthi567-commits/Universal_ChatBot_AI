@@ -79,9 +79,11 @@ import MagnetButton from "../components/reactbits/MagnetButton";
 import SplitText from "../components/reactbits/SplitText";
 import SpotlightCard from "../components/reactbits/SpotlightCard";
 import { useAuth } from "../context/AuthContext";
+import { useConfirmation } from "../components/ConfirmationDialog";
 import { ApplicationStatusBadge, applicationStatus } from "./ApplicationAccess";
 
 export default function AdminDashboardPage({ onOpenChecker }) {
+  const confirm = useConfirmation();
   const { auth } = useAuth();
   const reducedMotion = useReducedMotion();
   const [projects, setProjects] = useState([]);
@@ -189,7 +191,12 @@ export default function AdminDashboardPage({ onOpenChecker }) {
   const handleDeleteProject = async () => {
     if (!detail || deletingProject || loadingDetail || detail.id !== selectedId) return;
     const target = detail;
-    if (!window.confirm(`Delete "${target.name}" (${target.project_code})? This removes its chatbot configuration, endpoints, intents, knowledge and saved integration credentials, and unassigns its users. The external application/database and chat history are not deleted. Continue?`)) return;
+    if (!await confirm({
+      title: "Delete application?",
+      message: `“${target.name}” (${target.project_code}) will be permanently removed along with its chatbot configuration, endpoints, intents, knowledge, saved integration credentials, and user assignments.`,
+      action: "Delete application",
+      destructive: true,
+    })) return;
     setDeletingProject(true);
     setBannerError("");
     try {

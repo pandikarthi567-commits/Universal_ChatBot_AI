@@ -4,9 +4,11 @@ import { Database, FileText, Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import { apiRequest } from "../api/httpClient";
 import { deleteProject, updateProject } from "../api/projectsApi";
 import ProjectModal from "../components/ProjectModal";
+import { useConfirmation } from "../components/ConfirmationDialog";
 import { ApplicationStatusBadge } from "./ApplicationAccess";
 
 export default function ApplicationManagement({ admin }) {
+  const confirm = useConfirmation();
   const [projects, setProjects] = useState(null);
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -37,7 +39,12 @@ export default function ApplicationManagement({ admin }) {
   }, [projectId, revision]);
 
   async function remove() {
-    if (!window.confirm(`Permanently delete "${current.name}"? This removes its chatbot configuration and user assignments.`)) return;
+    if (!await confirm({
+      title: "Delete application?",
+      message: `“${current.name}” and its chatbot configuration and user assignments will be permanently removed.`,
+      action: "Delete application",
+      destructive: true,
+    })) return;
     setDeleting(true);
     setError("");
     setMessage("");

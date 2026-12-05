@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CalendarDays, Crown, Layers, Mail, Phone, FileText, Save, Search, ShieldCheck, SlidersHorizontal, Trash2, UserRound, UsersRound } from "lucide-react";
 import ThemeToggle from "../components/ThemeToggle";
+import { useConfirmation } from "../components/ConfirmationDialog";
 
 const sections = [
   ["users","User Management",UsersRound],
@@ -173,6 +174,7 @@ function UserManagement({overview,page,onPageChange,onSaveAccess,onDeleteUser}) 
 }
 
 function UserRow({user,projects,onSave,onDelete}) {
+  const confirm = useConfirmation();
   const locked=user.role==="super_admin";
   const [role,setRole]=useState(user.role==="admin"?"admin":"client");
   const [project,setProject]=useState(String(user.project_id??""));
@@ -182,7 +184,12 @@ function UserRow({user,projects,onSave,onDelete}) {
   const busy=saving||deleting;
 
   async function remove() {
-    if(busy || !window.confirm(`Permanently delete "${user.username}"? This account will lose workspace access.`)) return;
+    if (busy || !await confirm({
+      title: "Delete user?",
+      message: `The account “${user.username}” will be permanently removed and lose workspace access.`,
+      action: "Delete user",
+      destructive: true,
+    })) return;
     setDeleteError("");
     setDeleting(true);
     try { setDeleteError(await onDelete(user.id) || ""); }

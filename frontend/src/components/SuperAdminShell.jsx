@@ -121,12 +121,17 @@ export default function WorkspaceShell({ activeView, onChangeView, onSectionSear
               ) : <p>No matching sections</p>}
             </div>}
           </form>
-          <a href={swaggerUrl} target="_blank" rel="noopener noreferrer"
+          {isPlatform ? <a href={swaggerUrl} target="_blank" rel="noopener noreferrer"
             aria-label="Open Swagger API in a new tab" title="Open Swagger API"
             className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl border border-indigo-300/55 bg-charcoal-900 px-2.5 text-sm font-semibold text-ink hover:bg-indigo-400/10 focus-visible:outline focus-visible:outline-indigo-500">
             <ExternalLink size={16} aria-hidden="true"/>
             <span className="hidden lg:inline">Swagger API</span>
-          </a>
+          </a> : <button type="button" onClick={() => navigate("application-status")}
+            aria-label="Open Application Status" title="Application Status"
+            className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl border border-indigo-300/55 bg-charcoal-900 px-2.5 text-sm font-semibold text-ink hover:bg-indigo-400/10 focus-visible:outline focus-visible:outline-indigo-500">
+            <ClipboardCheck size={16} aria-hidden="true" />
+            <span className="hidden lg:inline">Application Status</span>
+          </button>}
         </header>
         {children}
       </div>

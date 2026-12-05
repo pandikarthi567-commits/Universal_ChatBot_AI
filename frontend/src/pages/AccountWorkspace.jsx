@@ -7,6 +7,7 @@ import {apiRequest} from "../api/httpClient";
 import {useAuth} from "../context/AuthContext";
 import {deleteProject,listChatProjects} from "../api/projectsApi";
 import { ApplicationStatusBadge, applicationStatus } from "./ApplicationAccess";
+import { useConfirmation } from "../components/ConfirmationDialog";
 
 export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
   const {auth}=useAuth();
@@ -77,6 +78,7 @@ export default function AccountWorkspace({view,onOpenChecker,onNavigate}) {
 const projectAction="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-indigo-300/60 bg-charcoal-900 px-4 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-indigo-500/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500";
 
 function ProjectUsage({overview,refresh,setError,onDeleted}) {
+  const confirm = useConfirmation();
   const [selected,setSelected]=useState(null);
   const [panel,setPanel]=useState("details");
   const [saving,setSaving]=useState(false);
@@ -90,7 +92,11 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
     if(saving || deleting) return;
     const ownerId=Number(new FormData(event.currentTarget).get("owner"));
     if(!Number.isSafeInteger(ownerId) || ownerId<1) return;
-    if(!window.confirm("Transfer project ownership and configuration access?")) return;
+    if (!await confirm({
+      title: "Transfer ownership?",
+      message: `The selected account will become the owner of “${project.name}” and gain access to its configuration.`,
+      action: "Transfer ownership",
+    })) return;
     setSaving(true);
     setError("");
     try {
@@ -106,7 +112,12 @@ function ProjectUsage({overview,refresh,setError,onDeleted}) {
 
   async function removeProject(){
     if(saving || deleting) return;
-    if(!window.confirm(`Permanently delete "${project.name}"? Its configuration will be removed and assigned users will be unassigned.`)) return;
+    if (!await confirm({
+      title: "Delete project?",
+      message: `“${project.name}”, its configuration, and its user assignments will be permanently removed.`,
+      action: "Delete project",
+      destructive: true,
+    })) return;
     setDeleting(true);
     setError("");
     try {
